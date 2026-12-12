@@ -18,7 +18,8 @@ import { findInteractiveControl, isKeyOwningWidget } from "../utils/keyboardTarg
 
 export default function ComicViewer() {
   const navigate = useNavigate();
-  const { state, actions } = useComicViewer();
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const { state, actions } = useComicViewer(scrollContainerRef);
   const [searchParams, setSearchParams] = useSearchParams();
   const [restoreHistory, setRestoreHistory] = useState<ReadingHistory | null>(
     null,
@@ -32,7 +33,6 @@ export default function ComicViewer() {
   const [scrollFullscreenFit, setScrollFullscreenFit] = useState<PageImageFit>("contain");
   const hasProcessedOpenFolder = useRef(false);
   const hasProcessedContinueReading = useRef(false);
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const imageViewerRef = useRef<ImageViewerHandle>(null);
   const persistCurrentReading = useCallback(() => {
     actions.persistHistory(imageViewerRef.current?.flushScrollPosition() ?? undefined);

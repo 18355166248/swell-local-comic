@@ -147,3 +147,26 @@ export function getReaderImageLoadOrder(total: number, target: number): number[]
   return [...new Set([index, index + 1, index - 1, ...Array.from({ length: total }, (_, page) => page)])]
     .filter((page) => page >= 0 && page < total);
 }
+
+/** Measure whole rows, including the shorter final group. Placeholder heights
+ * guide prefetching but never count toward the initial reading surface. */
+export function getScrollLoadWindow(
+  states: ReaderImageState[], target: number, columns: number, viewportHeight: number,
+  rowHeight: (row: number) => number,
+) {
+  const start = Math.floor(target / columns) * columns;
+  let end = start;
+  let height = 0;
+  let ready = true;
+  while (end < states.length && height < viewportHeight * 6.5) {
+    const next = Math.min(end + columns, states.length);
+    if (height < viewportHeight * 1.5) {
+      for (let i = end; i < next; i++) {
+        if (states[i] !== "ready" && states[i] !== "error") ready = false;
+      }
+    }
+    height += rowHeight(end / columns);
+    end = next;
+  }
+  return { start, end, ready: ready && viewportHeight > 0 };
+}

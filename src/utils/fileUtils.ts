@@ -174,15 +174,12 @@ export const scanComicLibrary = async (
 
 export const loadImageFile = async (file: ComicFile): Promise<string> => {
   try {
-    const data: number[] = await invoke("read_image_file", {
+    const data = await invoke<ArrayBuffer | number[]>("read_image_file", {
       filePath: file.path,
     });
 
-    // 将字节数组转换为Uint8Array
-    const uint8Array = new Uint8Array(data);
-
-    // 创建Blob并生成URL
-    const blob = new Blob([uint8Array], { type: "image/*" });
+    // Older desktop builds return JSON bytes instead of a binary IPC response.
+    const blob = new Blob([Array.isArray(data) ? new Uint8Array(data) : data], { type: "image/*" });
     return URL.createObjectURL(blob);
   } catch (error) {
     console.error("加载图片文件失败:", error);

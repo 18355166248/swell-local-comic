@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/utils/readerImageResources.ts", import.meta.url), "utf8");
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { createReaderImageResources, createReaderResourceLifecycle, getReaderImageLoadOrder, StaleReaderImageRequest } = await import(`data:text/javascript;base64,${Buffer.from(output).toString("base64")}`);
+const { createReaderImageResources, createReaderResourceLifecycle, getReaderImageLoadOrder, getScrollLoadWindow, StaleReaderImageRequest } = await import(`data:text/javascript;base64,${Buffer.from(output).toString("base64")}`);
 const files = Array.from({ length: 30 }, (_, index) => ({ name: `${index}.png`, path: `/chapter/${index}.png` }));
 const resource = (index) => ({ url: `blob:${index}`, size: { width: 800, height: 1200 + index } });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -29,7 +29,7 @@ function controlledLoader() {
   };
 }
 
-test("the restored target starts first and three images unlock without waiting for the chapter", async () => {
+test("the restored target starts first and concurrency stays bounded", async () => {
   const loader = controlledLoader();
   const store = createReaderImageResources(loader.load, () => {});
   const order = getReaderImageLoadOrder(files.length, 12);
@@ -37,13 +37,10 @@ test("the restored target starts first and three images unlock without waiting f
   assert.equal(new Set(order).size, files.length);
   const requests = order.map((index) => store.load(files[index]));
   const done = Promise.allSettled(requests);
-  let firstScreenReady = false;
-  void Promise.allSettled(requests.slice(0, 3)).then(() => { firstScreenReady = true; });
   await tick();
   assert.deepEqual(loader.started, [files[12].path, files[13].path, files[11].path]);
   loader.resolve(12); loader.resolve(13); loader.resolve(11);
   await tick();
-  assert.equal(firstScreenReady, true);
   assert.equal(store.snapshot(files).states.filter((state) => state === "ready").length, 3);
   assert.equal(loader.peak, 3);
   assert.ok(loader.started.length < files.length);
@@ -180,4 +177,29 @@ test("replacing an owner releases its held reads without draining the old thirty
   deferred.splice(0).forEach((cleanup) => cleanup());
   assert.equal(newCancellations, 1);
   assert.equal(newResets, 1);
+});
+
+test("a 1920px portrait viewport waits for ten short rows and prioritizes 42", () => {
+  const states = Array(1500).fill("loading");
+  const measure = () => getScrollLoadWindow(states, 0, 1, 1920, () => 300);
+  states.fill("ready", 0, 9);
+  assert.deepEqual(measure(), { start: 0, end: 42, ready: false });
+  states[9] = "ready";
+  assert.equal(measure().ready, true);
+  assert.deepEqual(getScrollLoadWindow(states, 0, 1, 960, () => 300), { start: 0, end: 21, ready: true });
+});
+
+test("jumping to the middle of a group waits for every visible cell, including short final rows", () => {
+  const states = Array(1001).fill("loading");
+  const measure = () => getScrollLoadWindow(states, 994, 3, 800, () => 500);
+  states.fill("ready", 993, 1000);
+  assert.deepEqual(measure(), { start: 993, end: 1001, ready: false });
+  states[1000] = "error";
+  assert.equal(measure().ready, true);
+  assert.deepEqual(getScrollLoadWindow(states, 1000, 3, 800, () => 500), { start: 999, end: 1001, ready: true });
+});
+
+test("one tall image can fill the reading surface without waiting for offscreen images", () => {
+  const states = ["ready", "loading", "loading", "loading"];
+  assert.deepEqual(getScrollLoadWindow(states, 0, 1, 1000, () => 2500), { start: 0, end: 3, ready: true });
 });

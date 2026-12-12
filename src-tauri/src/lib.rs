@@ -182,8 +182,8 @@ async fn read_image_files(folder_path: String) -> Result<Vec<ImageFileInfo>, Str
 }
 
 #[command]
-async fn read_image_file(file_path: String) -> Result<Vec<u8>, String> {
-  fs::read(&file_path).map_err(|e| format!("读取文件失败: {}", e))
+async fn read_image_file(file_path: String) -> Result<tauri::ipc::Response, String> {
+  fs::read(&file_path).map(tauri::ipc::Response::new).map_err(|e| format!("读取文件失败: {}", e))
 }
 
 /// 获取当前文件夹同级的下一个文件夹（按名称排序后的下一个）

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Ref } from "react";
 import { DEFAULT_SCROLL_RATIO } from "../utils/fileUtils";
 import type { ViewMode } from "../types";
@@ -166,6 +166,63 @@ export default function ImageViewer({
     viewMode
   );
 
+  // Progress and current-page updates should not rebuild thousands of elements.
+  const scrollGroups = useMemo(() => imageGroups.map((group, groupIndex) => (
+    <div
+      key={groupIndex}
+      data-image-group={groupIndex}
+      className="flex w-full"
+      style={{
+        width: isFullscreen && fullscreenImageFit !== "original"
+          ? "100%"
+          : `${imageWidth * zoom}px`,
+        maxWidth: "100%",
+      }}
+    >
+      {group.urls.map((url, imgIndex) => {
+        const fileIndex = groupIndex * imagesPerGroup + imgIndex;
+        const size = scrollImageSizes[fileIndex];
+        const failed = scrollImageStates[fileIndex] === "error" || failedUrls.has(url);
+        if (!url && !failed) return <div key={imgIndex} role="status" className="flex items-center justify-center bg-[#111a24] text-xs text-slate-500" style={{ width: `${100 / group.urls.length}%`, aspectRatio: size ? `${size.width} / ${size.height}` : "2 / 3" }}>正在加载第 {fileIndex + 1} 页…</div>;
+        if (failed) {
+          return (
+            <button
+              key={imgIndex}
+              type="button"
+              onClick={() => onRetryImage?.(fileIndex)}
+              className="flex min-h-[50vh] items-center justify-center bg-gray-800 px-4 text-sm text-gray-200 hover:bg-gray-700"
+              style={{ width: `${100 / group.urls.length}%`, aspectRatio: size ? `${size.width} / ${size.height}` : "2 / 3" }}
+            >
+              {group.files[imgIndex]?.name || `第 ${fileIndex + 1} 页`} 加载失败，点击重试
+            </button>
+          );
+        }
+        return (
+          <img
+            key={imgIndex}
+            src={url}
+            alt={group.files[imgIndex]?.name || `图片 ${fileIndex + 1}`}
+            className="select-none"
+            loading="lazy"
+            decoding="async"
+            width={size?.width}
+            height={size?.height}
+            onError={() => markImageFailed(url)}
+            style={{
+              width: `${100 / group.urls.length}%`,
+              height: "auto",
+              objectFit: "contain",
+            }}
+            draggable={false}
+          />
+        );
+      })}
+    </div>
+  )), [
+    imageGroups, isFullscreen, fullscreenImageFit, imageWidth, zoom, imagesPerGroup,
+    scrollImageSizes, scrollImageStates, failedUrls, onRetryImage, markImageFailed,
+  ]);
+
   const { flushScrollPosition, cancelScrollRestoration } = useScrollPosition({
     viewMode,
     restoreKey: files[0]?.path ?? "",
@@ -301,57 +358,7 @@ export default function ImageViewer({
           }}
         >
           <div className="flex flex-col items-center py-4 space-y-0">
-            {imageGroups.map((group, groupIndex) => (
-              <div
-                key={groupIndex}
-                data-image-group={groupIndex}
-                className="flex w-full"
-                style={{
-                  width: isFullscreen && fullscreenImageFit !== "original"
-                    ? "100%"
-                    : `${imageWidth * zoom}px`,
-                  maxWidth: "100%",
-                }}
-              >
-                {group.urls.map((url, imgIndex) => {
-                  const fileIndex = groupIndex * imagesPerGroup + imgIndex;
-                  const size = scrollImageSizes[fileIndex];
-                  const failed = scrollImageStates[fileIndex] === "error" || failedUrls.has(url);
-                  if (!url && !failed) return <div key={imgIndex} role="status" className="flex items-center justify-center bg-[#111a24] text-xs text-slate-500" style={{ width: `${100 / group.urls.length}%`, aspectRatio: size ? `${size.width} / ${size.height}` : "2 / 3" }}>正在加载第 {fileIndex + 1} 页…</div>;
-                  if (failed) {
-                    return (
-                      <button
-                        key={imgIndex}
-                        type="button"
-                        onClick={() => onRetryImage?.(fileIndex)}
-                        className="flex min-h-[50vh] items-center justify-center bg-gray-800 px-4 text-sm text-gray-200 hover:bg-gray-700"
-                        style={{ width: `${100 / group.urls.length}%`, aspectRatio: size ? `${size.width} / ${size.height}` : "2 / 3" }}
-                      >
-                        {group.files[imgIndex]?.name || `第 ${fileIndex + 1} 页`} 加载失败，点击重试
-                      </button>
-                    );
-                  }
-                  return (
-                    <img
-                      key={imgIndex}
-                      src={url}
-                      alt={group.files[imgIndex]?.name || `图片 ${fileIndex + 1}`}
-                      className="select-none"
-                      decoding="async"
-                      width={size?.width}
-                      height={size?.height}
-                      onError={() => markImageFailed(url)}
-                      style={{
-                        width: `${100 / group.urls.length}%`,
-                        height: "auto",
-                        objectFit: "contain",
-                      }}
-                      draggable={false}
-                    />
-                  );
-                })}
-              </div>
-            ))}
+            {scrollGroups}
           </div>
         </div>
         {/* 悬浮滚动按钮 & 下一文件夹按钮（全屏时隐藏） */}

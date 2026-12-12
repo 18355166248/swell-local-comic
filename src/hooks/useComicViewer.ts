@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type {
   ChapterSequenceItem,
   ComicFile,
@@ -19,7 +19,7 @@ import {
 import { normalizeLibraryPathId } from "../utils/libraryUtils";
 import { normalizeImagesPerGroup } from "../utils/readerUtils";
 import { useReadingHistoryPersistence } from "./useReadingHistoryPersistence";
-import { createReaderImageResources, createReaderResourceLifecycle, getReaderImageLoadOrder, StaleReaderImageRequest, type ReaderImageState, type ReaderImageSize } from "../utils/readerImageResources";
+import { createReaderImageResources, createReaderResourceLifecycle, getReaderImageLoadOrder, getScrollLoadWindow, StaleReaderImageRequest, type ReaderImageState, type ReaderImageSize } from "../utils/readerImageResources";
 
 async function loadReaderImage(file: ComicFile) {
   const url = await loadImageFile(file);
@@ -34,7 +34,7 @@ async function loadReaderImage(file: ComicFile) {
   }
 }
 
-export const useComicViewer = () => {
+export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElement | null>) => {
   const [files, setFiles] = useState<ComicFile[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -114,7 +114,41 @@ export const useComicViewer = () => {
     setIsScrollLayoutReady(complete === fileList.length);
   }, [imageResources]);
 
-  /** The target and its neighbors unlock the canvas; the remaining chapter loads quietly. */
+  const initialWindow = useRef<{ files: ComicFile[]; target: number; resolve: () => void } | null>(null);
+  const lastPriority = useRef<{ files: ComicFile[]; start: number; end: number; columns: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    const rows = container?.firstElementChild?.children;
+    if (!container || !rows?.length || viewMode !== "scroll" || !isBackgroundLoading ||
+        scrollImageStates.length !== files.length) return;
+
+    const updateWindow = () => {
+      if (!container.clientHeight || !rows.length) return;
+      const pending = initialWindow.current;
+      const target = pending?.files === files ? pending.target : currentIndex;
+      const { start, end, ready } = getScrollLoadWindow(
+        scrollImageStates, target, imagesPerGroup, container.clientHeight,
+        (row) => rows[row]?.getBoundingClientRect().height ?? 0,
+      );
+      if (ready && pending?.files === files) pending.resolve();
+
+      const last = lastPriority.current;
+      if (last?.files === files && last.start === start && last.end === end && last.columns === imagesPerGroup) return;
+      lastPriority.current = { files, start, end, columns: imagesPerGroup };
+      const previousStart = Math.max(0, start - imagesPerGroup);
+      if (!scrollImageStates.slice(previousStart, end).includes("loading")) return;
+      const ahead = files.slice(start, end);
+      const previous = files.slice(previousStart, start);
+      imageResources.prioritize([...ahead, ...previous].map((file) => file.path));
+    };
+    updateWindow();
+    const observer = new ResizeObserver(updateWindow);
+    observer.observe(container);
+    observer.observe(rows[0]);
+    return () => observer.disconnect();
+  }, [scrollContainerRef, files, viewMode, currentIndex, imagesPerGroup, scrollImageStates, isBackgroundLoading, imageResources]);
+
   const loadScrollImages = useCallback(async (fileList: ComicFile[], targetIndex: number, folderRequestId: number) => {
     const requestId = ++scrollLoadRequestRef.current;
     const generation = imageResources.generation;
@@ -123,15 +157,30 @@ export const useComicViewer = () => {
       if (!isCurrent()) return;
       publishScrollSnapshot(fileList);
     };
+    const firstScreen = new Promise<void>((resolve) => {
+      initialWindow.current = { files: fileList, target: targetIndex, resolve };
+    });
+    lastPriority.current = null;
     const order = getReaderImageLoadOrder(fileList.length, targetIndex);
-    const requests = order.map((index) => imageResources.load(fileList[index]).then(publish, publish));
+    // Update more often until enough complete rows cover the first viewport.
+    let timer: number | undefined;
+    const flush = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+      publish();
+    };
+    const schedule = () => {
+      if (isCurrent() && timer === undefined) timer = window.setTimeout(flush, initialWindow.current ? 50 : 150);
+    };
+    const requests = order.map((index) => imageResources.load(fileList[index]).then(schedule, schedule));
     publish();
-    await Promise.allSettled(requests.slice(0, 3));
-    if (isCurrent()) {
-      isLoadingRef.current = false;
-      setIsLoading(false);
-    }
-    void Promise.allSettled(requests).then(publish);
+    // Short chapters and hidden windows can finish without a measurable viewport.
+    const complete = Promise.all(requests).then(flush);
+    await Promise.race([firstScreen, complete]);
+    if (!isCurrent()) return;
+    initialWindow.current = null;
+    isLoadingRef.current = false;
+    setIsLoading(false);
   }, [imageResources, publishScrollSnapshot]);
 
   const handleFolderSelect = useCallback(async () => {
@@ -693,7 +742,6 @@ export const useComicViewer = () => {
         if (viewMode === "scroll") {
           setScrollPosition(0);
           setScrollHeight(0);
-          imageResources.prioritize([index, index + 1, index - 1].map((page) => files[page]?.path).filter((path): path is string => Boolean(path)));
           setScrollTargetIndex(index);
           setScrollJumpRequest((request) => request + 1);
         } else {
@@ -718,11 +766,10 @@ export const useComicViewer = () => {
     (index: number) => {
       if (isRestoringScrollPositionRef.current) return;
       if (viewMode === "scroll") {
-        imageResources.prioritize([index, index + 1, index - 1].map((page) => files[page]?.path).filter((path): path is string => Boolean(path)));
         setCurrentIndex(index);
       }
     },
-    [viewMode, files, imageResources],
+    [viewMode],
   );
 
   const retryImage = useCallback(async (index: number) => {

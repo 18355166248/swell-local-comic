@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ViewMode } from "../types";
 import { createScrollPositionReporter, createScrollRestorationScheduler, getScrollPositionSnapshot, type ScrollPositionSnapshot } from "../utils/readerPosition";
 
@@ -32,6 +32,14 @@ export function useScrollPosition({
     restorationScheduler.cancel(restoreKey);
     onRestorationEnd?.();
   }, [restoreKey, onRestorationEnd, restorationScheduler]);
+  // A reused scroll container still has the previous chapter's pixel offset.
+  // Reset before paint, even while the new chapter only has placeholders.
+  useLayoutEffect(() => {
+    if (viewMode === "scroll" && restoreKey) {
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, [viewMode, restoreKey, scrollContainerRef]);
+
   const shouldRestore = scrollPosition !== undefined;
   const initialPositionRef = useRef<{ key: string; position: number } | null>(null);
   useEffect(() => {
@@ -92,6 +100,8 @@ export function useScrollPosition({
     if (!container || !shouldRestore || !initialPosition || initialPosition.key !== restoreKey || imageUrls.length === 0 || !isLayoutReady) return;
 
     const target = Math.max(0, initialPosition.position);
+    // Never pull the reader back to the start after background loading.
+    if (target === 0) return;
     return restorationScheduler.schedule(restoreKey, () => {
       const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
       container.scrollTop = Math.min(target, maxScroll);

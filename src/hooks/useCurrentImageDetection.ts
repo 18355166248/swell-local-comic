@@ -47,7 +47,8 @@ export function useCurrentImageDetection({
     const pickBest = () => {
       frame = null;
       const viewport = container.getBoundingClientRect();
-      const candidates = visibleGroups.size ? Array.from(visibleGroups.values()) : Array.from(groups) as HTMLElement[];
+      if (!visibleGroups.size) return;
+      const candidates = Array.from(visibleGroups.values());
       const index = pickReadingGroupIndex(candidates.map((group) => {
         const bounds = group.getBoundingClientRect();
         return { index: Number(group.dataset.imageGroup ?? "0"), top: bounds.top, bottom: bounds.bottom };
@@ -102,7 +103,7 @@ export function useCurrentImageDetection({
     };
   }, [
     viewMode,
-    imageUrls,
+    imageUrls.length,
     onCurrentImageChange,
     imagesPerGroup,
     scrollContainerRef,
