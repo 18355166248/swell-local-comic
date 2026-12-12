@@ -3,7 +3,8 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import type { Ref, PointerEvent as ReactPointerEvent } from "react";
 import { DEFAULT_SCROLL_RATIO } from "../utils/fileUtils";
 import type { ViewMode } from "../types";
-import { buildScrollLayout } from "../utils/scrollLayout";
+import { useScrollWindow } from "../hooks/useScrollWindow";
+import { buildScrollLayout, type ImageWindow } from "../utils/scrollLayout";
 import { useScrollKeyboard } from "../hooks/useScrollKeyboard";
 import { useScrollPosition } from "../hooks/useScrollPosition";
 import type { ReadingAnchor, ScrollPositionSnapshot, ScrollRequest } from "../utils/readerPosition";
@@ -33,10 +34,10 @@ interface ImageViewerProps {
   imageUrls: string[];
   scrollImageStates?: ReaderImageState[];
   scrollImageSizes?: (ReaderImageSize | null)[];
-  isLayoutReady?: boolean;
+  onLoadWindow: (range: ImageWindow) => void;
   onRestorationEnd: () => void;
   files: Array<{ name: string; path: string }>;
-  scrollRatio?: number; // 滚动距离比例，默认0.35（约30%视口）
+  scrollRatio?: number;
   scrollRequest: ScrollRequest | null;
   onScrollPositionChange: (snapshot: ScrollPositionSnapshot) => void;
   onLoadNextFolder?: () => void; // 滚动到末尾后可通过按钮或快捷键打开下一文件夹
@@ -62,7 +63,7 @@ export default function ImageViewer({
   imageUrls,
   scrollImageStates = [],
   scrollImageSizes = [],
-  isLayoutReady = true,
+  onLoadWindow,
   onRestorationEnd,
   files,
   scrollRatio = DEFAULT_SCROLL_RATIO,
@@ -116,7 +117,10 @@ export default function ImageViewer({
   const pageCenter = useRef<{ url: string; x: number; y: number } | null>(null);
   useLayoutEffect(() => {
     const c = pageContainerRef.current;
-    if (!c || naturalSize.url !== imageUrl || !viewportSize.width) return;
+    if (!c || naturalSize.url !== imageUrl || !viewportSize.width) {
+      pageCenter.current = null;
+      return;
+    }
     const previous = pageCenter.current?.url === imageUrl ? pageCenter.current : null;
     const location = anchor && anchor.fileName === currentFileName ? anchor : null;
     const top = previous ? previous.y * c.scrollHeight - c.clientHeight / 2
@@ -184,9 +188,17 @@ export default function ImageViewer({
     c.scrollLeft = centerX.current * c.scrollWidth - c.clientWidth / 2;
   }, [scrollContainerRef, layout.width, scrollSize.width, canPanScroll]);
 
-  const scrollGroups = useMemo(() => layout.rows.map((row, groupIndex) => (
-    <div key={row.start} data-image-group={groupIndex}
-      className="flex shrink-0 items-start" style={{ width: row.width, height: row.height, gap: display.gap, flexDirection: display.direction === "rtl" ? "row-reverse" : "row" }}>
+  const active = viewMode === "scroll" && !isLoading && scrollSize.width > 0;
+  const targetReady = !scrollRequest || !!scrollImageSizes[scrollRequest.index] || scrollImageStates[scrollRequest.index] === "error";
+  const { flushScrollPosition, cancelScrollRestoration: cancelPendingRestore } = useScrollPosition({
+    containerRef: scrollContainerRef, files, layout, request: scrollRequest,
+    enabled: active,
+    ready: targetReady, onChange: onScrollPositionChange, onRestored: onRestorationEnd,
+  });
+  const range = useScrollWindow(scrollContainerRef, layout, active, onLoadWindow);
+  const scrollGroups = useMemo(() => layout.rows.slice(range.start, range.end).map((row, groupIndex) => (
+    <div key={row.start} data-image-group={range.start + groupIndex}
+      className="absolute left-1/2 flex -translate-x-1/2 items-start" style={{ top: row.top, width: row.width, height: row.height, gap: display.gap, flexDirection: display.direction === "rtl" ? "row-reverse" : "row" }}>
       {imageUrls.slice(row.start, row.end).map((url, column) => {
         const index = row.start + column;
         const file = files[index];
@@ -204,20 +216,26 @@ export default function ImageViewer({
           onError={() => markImageFailed(url)} draggable={false} />;
       })}
     </div>
-  )), [layout, display, imageUrls, files, scrollImageStates, failedUrls, onRetryImage, markImageFailed]);
+  )), [layout, range, display, imageUrls, files, scrollImageStates, failedUrls, onRetryImage, markImageFailed]);
 
-  const { flushScrollPosition, cancelScrollRestoration: cancelPendingRestore } = useScrollPosition({
-    containerRef: scrollContainerRef, files, layout, request: scrollRequest,
-    enabled: viewMode === "scroll" && !isLoading && scrollSize.width > 0,
-    ready: isLayoutReady, onChange: onScrollPositionChange, onRestored: onRestorationEnd,
-  });
   useScrollKeyboard({
     viewMode, scrollRatio, scrollContainerRef,
     onLoadNextFolderAtBottom: onLoadNextFolder,
     isLoading, onScrollIntent: cancelPendingRestore,
     onEngageReader: focusSurface,
   });
-  useImperativeHandle(readerRef, () => ({ flushScrollPosition, cancelRestoration: cancelPendingRestore, focusSurface }), [flushScrollPosition, cancelPendingRestore, focusSurface]);
+  const captureLocation = useCallback((): ScrollPositionSnapshot | null => {
+    if (viewMode === "scroll") return flushScrollPosition();
+    const c = pageContainerRef.current;
+    if (!c || !currentFileName || c.scrollHeight <= c.clientHeight || naturalSize.url !== imageUrl) return null;
+    return {
+      position: c.scrollTop, height: c.scrollHeight - c.clientHeight, index: currentIndex,
+      anchor: { fileName: currentFileName, fraction: (c.scrollTop + c.clientHeight / 4) / c.scrollHeight, viewport: 0.25 },
+    };
+  }, [viewMode, flushScrollPosition, currentFileName, currentIndex, naturalSize.url, imageUrl]);
+  useImperativeHandle(readerRef, () => ({
+    flushScrollPosition: captureLocation, cancelRestoration: cancelPendingRestore, focusSurface,
+  }), [captureLocation, cancelPendingRestore, focusSurface]);
 
   if (viewMode === "page" && isImageLoading && !imageUrl) {
     return <div role="status" className="flex h-full items-center justify-center text-sm text-gray-400">正在加载第 {currentIndex + 1} 页…</div>;
@@ -245,7 +263,6 @@ export default function ImageViewer({
     );
   }
 
-  // 滚动模式：显示所有图片
   if (viewMode === "scroll") {
     return (
       <div className="h-full relative">
@@ -268,7 +285,7 @@ export default function ImageViewer({
             opacity: isLoading ? 0.5 : 1,
           }}
         >
-          <div className="flex min-w-full flex-col items-center py-4" style={{ width: layout.width, gap: display.gap }}>
+          <div className="relative min-w-full" style={{ width: layout.width, height: layout.height }}>
             {scrollGroups}
           </div>
         </div>
@@ -287,7 +304,7 @@ export default function ImageViewer({
   const canPanPage = displayWidth > viewportSize.width || displayHeight > viewportSize.height;
 
   return (
-    <div ref={viewportRef} className="h-full relative">
+    <div key="page" ref={viewportRef} className="h-full relative">
       <div
         ref={pageContainerRef}
         role="region"
@@ -297,6 +314,7 @@ export default function ImageViewer({
         {...dragHandlers(canPanPage)}
         onScroll={event => {
           const c = event.currentTarget;
+          if (naturalSize.url !== imageUrl) return;
           pageCenter.current = { url: imageUrl, x: (c.scrollLeft + c.clientWidth / 2) / c.scrollWidth, y: (c.scrollTop + c.clientHeight / 2) / c.scrollHeight };
         }}
       >

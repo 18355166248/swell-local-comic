@@ -56,7 +56,7 @@ export function useReadingHistoryPersistence({
   isLoading,
   isRestoringScrollPosition,
 }: ReadingHistoryState, restorationPendingRef?: RefObject<boolean>) {
-  const historyWriter = useMemo(() => createBufferedWriter(saveHistory), []);
+  const historyWriter = useMemo(() => createBufferedWriter(saveHistory, 900), []);
   const historyState = useMemo<ReadingHistoryState>(() => ({
     folderName, folderPath, files, currentIndex, zoom, viewMode,
     imageWidth, imagesPerGroup, scrollRatio, scrollPosition, scrollAnchor, scrollHeight, isLoading, isRestoringScrollPosition,

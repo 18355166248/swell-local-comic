@@ -40,11 +40,13 @@ export function useScrollPosition({ containerRef, files, layout, request, enable
     }
 
     const previous = live.current;
-    const point = previous?.files === files && previous.request === request
-      ? previous.point : request ?? { index: 0 };
+    const continuing = previous?.files === files && previous.request === request;
+    const point = continuing ? previous.point : request ?? { index: 0 };
     const target = ready ? point : { index: point.index, anchor: point.anchor };
     const position = locateReadingPoint(layout, c.clientHeight, target, files);
-    if (Math.abs(c.scrollTop - position) > 0.5) c.scrollTop = position;
+    // 预载下方图片时，浏览器的平滑滚动可能已领先于 scroll 事件。
+    const reflow = !continuing || Math.abs(previous.position - position) > 0.5;
+    if (reflow && Math.abs(c.scrollTop - position) > 0.5) c.scrollTop = position;
     const entry: LiveLocation = { files, request, point, position: c.scrollTop };
     live.current = entry;
 
@@ -52,7 +54,11 @@ export function useScrollPosition({ containerRef, files, layout, request, enable
     const initial = capture();
     if (!point.legacy || ready) {
       onRestored();
-      if (!point.anchor && initial.index === point.index) entry.point = { index: point.index, anchor: initial.anchor };
+      if (continuing && !reflow && previous.position !== entry.position) {
+        entry.point = { index: initial.index!, anchor: initial.anchor };
+      } else if (ready && !point.anchor && initial.index === point.index) {
+        entry.point = { index: point.index, anchor: initial.anchor };
+      }
     }
     snapshot.current = initial;
     onChange(initial);

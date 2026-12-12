@@ -98,6 +98,7 @@ export function createReaderImageResources(
   return {
     get generation() { return generation; },
     get(path: string) { return entries.get(path)?.resource; },
+    state(path: string): ReaderImageState { return entries.get(path)?.state ?? "idle"; },
     reset,
     retain(paths: string[]) {
       const wanted = new Set(paths);

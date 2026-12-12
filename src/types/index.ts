@@ -20,7 +20,6 @@ export interface ComicViewerState {
   scrollImageStates: ReaderImageState[];
   scrollImageSizes: (ReaderImageSize | null)[];
   isBackgroundLoading: boolean;
-  isScrollLayoutReady: boolean;
   isRestoringScrollPosition: boolean;
   folderName: string;
   folderPath: string;
@@ -30,7 +29,6 @@ export interface ComicViewerState {
   scrollRatio: number;
   isLoading?: boolean;
   isImageLoading?: boolean;
-  loadingProgress?: number; // 加载进度 0-100
   error?: string | null;
   scrollRequest: ScrollRequest | null;
 }

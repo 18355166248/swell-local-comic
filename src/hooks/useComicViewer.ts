@@ -1,5 +1,6 @@
+import { imagePriority, type ImageWindow } from "../utils/scrollLayout";
 import type { ReadingAnchor, ScrollPositionSnapshot, ScrollRequest } from "../utils/readerPosition";
-import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import type {
   ChapterSequenceItem,
   ComicFile,
@@ -20,7 +21,7 @@ import {
 import { normalizeLibraryPathId } from "../utils/libraryUtils";
 import { normalizeImagesPerGroup } from "../utils/readerUtils";
 import { useReadingHistoryPersistence } from "./useReadingHistoryPersistence";
-import { createReaderImageResources, createReaderResourceLifecycle, getReaderImageLoadOrder, getScrollLoadWindow, StaleReaderImageRequest, type ReaderImageState, type ReaderImageSize } from "../utils/readerImageResources";
+import { createReaderImageResources, createReaderResourceLifecycle, StaleReaderImageRequest, type ReaderImageState, type ReaderImageSize } from "../utils/readerImageResources";
 
 async function loadReaderImage(file: ComicFile) {
   const url = await loadImageFile(file);
@@ -35,7 +36,7 @@ async function loadReaderImage(file: ComicFile) {
   }
 }
 
-export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElement | null>) => {
+export const useComicViewer = () => {
   const [files, setFiles] = useState<ComicFile[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -47,7 +48,8 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
   const [scrollImageStates, setScrollImageStates] = useState<ReaderImageState[]>([]);
   const [scrollImageSizes, setScrollImageSizes] = useState<(ReaderImageSize | null)[]>([]);
   const [isBackgroundLoading, setIsBackgroundLoading] = useState(false);
-  const [isScrollLayoutReady, setIsScrollLayoutReady] = useState(false);
+  const knownSizes = useRef<{ files: ComicFile[]; sizes: (ReaderImageSize | null)[] } | null>(null);
+  const activeWindow = useRef<ImageWindow | null>(null);
   const [folderName, setFolderName] = useState<string>("");
   const [folderPath, setFolderPath] = useState<string>("");
   const [scrollPosition, setScrollPosition] = useState<number | undefined>(0);
@@ -60,7 +62,6 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
   const scrollLoadRequestRef = useRef(0);
   const [scrollRatio, setScrollRatio] = useState<number>(DEFAULT_SCROLL_RATIO);
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [loadingProgress, setLoadingProgress] = useState<number>(0);
   const isLoadingNextFolderRef = useRef(false);
   const isLoadingPrevFolderRef = useRef(false);
   const [noNextChapter, setNoNextChapter] = useState(false);
@@ -101,88 +102,71 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
     setScrollImageStates([]);
     setScrollImageSizes([]);
     setIsBackgroundLoading(false);
-    setIsScrollLayoutReady(false);
+    activeWindow.current = null;
   }, []);
 
   const publishScrollSnapshot = useCallback((fileList: ComicFile[]) => {
     const snapshot = imageResources.snapshot(fileList);
     setImageUrls(snapshot.urls);
     setScrollImageStates(snapshot.states);
-    setScrollImageSizes(snapshot.sizes);
-    const complete = snapshot.states.filter((state) => state === "ready" || state === "error").length;
-    setLoadingProgress(Math.round(complete / fileList.length * 100));
-    setIsBackgroundLoading(complete < fileList.length);
-    setIsScrollLayoutReady(complete === fileList.length);
+    setIsBackgroundLoading(snapshot.states.includes("loading"));
+
+    // 回收图片时只保留尺寸，避免滚回已读页时重新估算整章高度。
+    const previous = knownSizes.current;
+    if (previous?.files !== fileList) {
+      knownSizes.current = { files: fileList, sizes: snapshot.sizes };
+      setScrollImageSizes(snapshot.sizes);
+      return;
+    }
+    if (snapshot.sizes.some((size, i) => size && (
+      previous.sizes[i]?.width !== size.width || previous.sizes[i]?.height !== size.height
+    ))) {
+      previous.sizes = snapshot.sizes.map((size, i) => size ?? previous.sizes[i]);
+    }
+    setScrollImageSizes(previous.sizes);
   }, [imageResources]);
 
-  const initialWindow = useRef<{ files: ComicFile[]; target: number; resolve: () => void } | null>(null);
-  const lastPriority = useRef<{ files: ComicFile[]; start: number; end: number; columns: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const container = scrollContainerRef.current;
-    const rows = container?.firstElementChild?.children;
-    if (!container || !rows?.length || viewMode !== "scroll" || !isBackgroundLoading ||
-        scrollImageStates.length !== files.length) return;
-
-    const updateWindow = () => {
-      if (!container.clientHeight || !rows.length) return;
-      const pending = initialWindow.current;
-      const target = pending?.files === files ? pending.target : currentIndex;
-      const { start, end, ready } = getScrollLoadWindow(
-        scrollImageStates, target, imagesPerGroup, container.clientHeight,
-        (row) => rows[row]?.getBoundingClientRect().height ?? 0,
-      );
-      if (ready && pending?.files === files) pending.resolve();
-
-      const last = lastPriority.current;
-      if (last?.files === files && last.start === start && last.end === end && last.columns === imagesPerGroup) return;
-      lastPriority.current = { files, start, end, columns: imagesPerGroup };
-      const previousStart = Math.max(0, start - imagesPerGroup);
-      if (!scrollImageStates.slice(previousStart, end).includes("loading")) return;
-      const ahead = files.slice(start, end);
-      const previous = files.slice(previousStart, start);
-      imageResources.prioritize([...ahead, ...previous].map((file) => file.path));
-    };
-    updateWindow();
-    const observer = new ResizeObserver(updateWindow);
-    observer.observe(container);
-    observer.observe(rows[0]);
-    return () => observer.disconnect();
-  }, [scrollContainerRef, files, viewMode, currentIndex, imagesPerGroup, scrollImageStates, isBackgroundLoading, imageResources]);
-
-  const loadScrollImages = useCallback(async (fileList: ComicFile[], targetIndex: number, folderRequestId: number) => {
-    const requestId = ++scrollLoadRequestRef.current;
-    const generation = imageResources.generation;
-    const isCurrent = () => requestId === scrollLoadRequestRef.current && folderRequestId === folderRequestRef.current && generation === imageResources.generation && activeViewModeRef.current === "scroll";
-    const publish = () => {
-      if (!isCurrent()) return;
-      publishScrollSnapshot(fileList);
-    };
-    const firstScreen = new Promise<void>((resolve) => {
-      initialWindow.current = { files: fileList, target: targetIndex, resolve };
-    });
-    lastPriority.current = null;
-    const order = getReaderImageLoadOrder(fileList.length, targetIndex);
-    // Update more often until enough complete rows cover the first viewport.
-    let timer: number | undefined;
-    const flush = () => {
-      window.clearTimeout(timer);
-      timer = undefined;
-      publish();
-    };
-    const schedule = () => {
-      if (isCurrent() && timer === undefined) timer = window.setTimeout(flush, initialWindow.current ? 50 : 150);
-    };
-    const requests = order.map((index) => imageResources.load(fileList[index]).then(schedule, schedule));
-    publish();
-    // Short chapters and hidden windows can finish without a measurable viewport.
-    const complete = Promise.all(requests).then(flush);
-    await Promise.race([firstScreen, complete]);
-    if (!isCurrent()) return;
-    initialWindow.current = null;
+  const loadScrollImages = useCallback(async (fileList: ComicFile[], target: number, folderRequestId: number) => {
+    const request = ++scrollLoadRequestRef.current;
+    activeWindow.current = null;
+    const first = [target, target + 1, target - 1].filter(i => i >= 0 && i < fileList.length);
+    const requests = first.map(i => imageResources.load(fileList[i]));
+    await Promise.allSettled(requests);
+    if (request !== scrollLoadRequestRef.current || folderRequestId !== folderRequestRef.current ||
+        activeViewModeRef.current !== "scroll") return;
+    publishScrollSnapshot(fileList);
     isLoadingRef.current = false;
     setIsLoading(false);
   }, [imageResources, publishScrollSnapshot]);
+
+  const loadWindow = useCallback((range: ImageWindow) => {
+    if (activeViewModeRef.current !== "scroll" || range.end > files.length) return;
+    const last = activeWindow.current;
+    if (last && last.start === range.start && last.end === range.end && last.first === range.first &&
+        last.after === range.after && last.forward === range.forward) return;
+    activeWindow.current = range;
+    const request = scrollLoadRequestRef.current;
+    const wanted = imagePriority(range).map(i => files[i]);
+    const paths = wanted.map(file => file.path);
+    const pending = wanted.filter(file => {
+      const status = imageResources.state(file.path);
+      return status === "idle" || status === "loading";
+    });
+    imageResources.retain(paths);
+    const requests = pending.map(file => imageResources.load(file));
+    imageResources.prioritize(paths);
+    let frame: number | undefined;
+    const current = () => activeWindow.current === range && request === scrollLoadRequestRef.current;
+    const publish = () => {
+      frame = undefined;
+      if (current()) publishScrollSnapshot(files);
+    };
+    const schedule = () => {
+      if (frame === undefined && current()) frame = requestAnimationFrame(publish);
+    };
+    for (const promise of requests) void promise.then(schedule, schedule);
+    publish();
+  }, [files, imageResources, publishScrollSnapshot]);
 
   const handleFolderSelect = useCallback(async () => {
     let requestId = 0;
@@ -223,7 +207,6 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
       isLoadingPrevFolderRef.current = false;
       setError(null);
       setIsLoading(true);
-      setLoadingProgress(0);
 
       const fileList = await scanImageFiles(folderInfo.path);
       if (fileList.length === 0) throw new Error("目录中没有可阅读的图片");
@@ -401,7 +384,6 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
       scrollLoadRequestRef.current++;
       isLoadingRef.current = true;
       setIsLoading(true);
-      setLoadingProgress(0);
       setError(null);
 
       try {
@@ -455,7 +437,6 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
 
         if (isPageMode) {
           setImageUrl(firstUrl);
-          setLoadingProgress(100);
         } else {
           setImageUrl("");
           await loadScrollImages(sortedNewFiles, 0, requestId);
@@ -538,7 +519,6 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
       scrollLoadRequestRef.current++;
       isLoadingRef.current = true;
       setIsLoading(true);
-      setLoadingProgress(0);
       setError(null);
 
       try {
@@ -590,7 +570,6 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
         sessionStorage.setItem("currentFolderPath", prevFolder.path);
         setFiles(sortedNewFiles);
         setImageUrl(lastUrl);
-        setLoadingProgress(100);
         setNoNextChapter(false);
       } catch (error) {
         console.error("加载上一文件夹失败:", error);
@@ -681,10 +660,10 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
     const currentFile = files[index];
     setCurrentIndex(index);
     if (snapshot) setScrollAnchor(snapshot.anchor);
-    const preservePath = currentFile && imageResources.get(currentFile.path) ? currentFile.path : null;
+    const adjacent = files.slice(Math.max(0, index - 2), index + 3).map(file => file.path);
     pageRequestRef.current++;
     scrollLoadRequestRef.current++;
-    imageResources.reset(preservePath ? [preservePath] : []);
+    imageResources.reset(adjacent);
     activeViewModeRef.current = newMode;
     clearScrollImages();
     setIsImageLoading(false);
@@ -705,13 +684,12 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
 
     if (newMode === "scroll" && files.length > 0) {
       const requestId = folderRequestRef.current;
-      setScrollRequest({ index, anchor: scrollAnchor });
+      setScrollRequest({ index, anchor: snapshot?.anchor ?? scrollAnchor });
       setScrollPosition(0);
       setScrollHeight(0);
       setImageUrl("");
       isLoadingRef.current = true;
       setIsLoading(true);
-      setLoadingProgress(0);
       await loadScrollImages(files, index, requestId);
     }
   }, [files, currentIndex, scrollAnchor, loadImage, imageResources, clearScrollImages, loadScrollImages, preloadAdjacent, finishScrollRestoration]);
@@ -789,10 +767,11 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
       if (requestId !== folderRequestRef.current || generation !== imageResources.generation || scrollRequestId !== scrollLoadRequestRef.current || activeViewModeRef.current !== "scroll") return;
       publishScrollSnapshot(files);
       setError(null);
-    } catch {
+    } catch (error) {
+      if (error instanceof StaleReaderImageRequest) return;
       if (requestId === folderRequestRef.current && generation === imageResources.generation && activeViewModeRef.current === "scroll") {
         publishScrollSnapshot(files);
-        setError("图片仍无法加载，请检查原文件");
+        // 错误只显示在受影响的图片上，翻到其他页时不遮挡正文。
       }
     }
   }, [files, viewMode, loadImage, imageResources, publishScrollSnapshot]);
@@ -815,6 +794,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
     setScrollRatio: setScrollRatioWrapped,
     goToPage,
     onScrollPositionChange,
+    loadWindow,
     retryImage,
     finishScrollRestoration,
     persistHistory,
@@ -823,7 +803,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
   }), [
     handleFolderSelect, nextPage, prevPage, zoomIn, zoomOut, resetZoom,
     handleWheel, toggleViewMode, setImageWidthValue, setImagesPerGroupValue, setScrollRatioWrapped,
-    goToPage, onScrollPositionChange, retryImage, finishScrollRestoration, loadNextFolderAction, persistHistory, flushHistory,
+    goToPage, onScrollPositionChange, loadWindow, retryImage, finishScrollRestoration, loadNextFolderAction, persistHistory, flushHistory,
   ]);
 
   const state = useMemo<ComicViewerState>(() => ({
@@ -838,7 +818,6 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
     scrollImageStates,
     scrollImageSizes,
     isBackgroundLoading,
-    isScrollLayoutReady,
     isRestoringScrollPosition,
     folderName,
     folderPath,
@@ -849,13 +828,12 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
     scrollRatio,
     isLoading,
     isImageLoading,
-    loadingProgress,
     error,
   }), [
     files, currentIndex, zoom, imageUrl, viewMode, imageWidth, imagesPerGroup, imageUrls,
-    scrollImageStates, scrollImageSizes, isBackgroundLoading, isScrollLayoutReady, isRestoringScrollPosition,
+    scrollImageStates, scrollImageSizes, isBackgroundLoading, isRestoringScrollPosition,
     folderName, folderPath, scrollPosition, scrollHeight, scrollRequest, scrollAnchor, scrollRatio,
-    isLoading, isImageLoading, loadingProgress, error,
+    isLoading, isImageLoading, error,
   ]);
 
   return { state, actions, noNextChapter };

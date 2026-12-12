@@ -34,7 +34,9 @@ export function buildScrollLayout(sizes: (ReaderImageSize | null)[], columns: nu
   const rows: ScrollRow[] = [];
   const byIndex: ScrollRow[] = [];
   // 条漫常把同一幅画切成若干等宽短图，不能按单张宽高比反复改变列宽。
-  const referenceWidth = sizes.find(size => size && size.height >= size.width)?.width ?? sizes.find(size => size)?.width ?? 720;
+  const reference = sizes.find(size => size && size.height >= size.width) ?? sizes.find(size => size);
+  const referenceWidth = reference?.width ?? 720;
+  const estimatedRatio = reference ? Math.min(2, Math.max(0.6, reference.height / reference.width)) : 1.5;
   const wide = (i: number) => {
     const size = sizes[i];
     return separateWide && size && size.width > size.height && size.width > referenceWidth * 1.25;
@@ -54,8 +56,8 @@ export function buildScrollLayout(sizes: (ReaderImageSize | null)[], columns: nu
       : fit === "auto" && !fill ? Math.min(960, referenceWidth, viewport) : viewport;
     const cellWidth = Math.max(1, (base - space) / count * zoom);
     const cells = sizes.slice(start, end).map(size => {
-      const width = fit === "original" && size ? size.width * zoom : cellWidth;
-      return { width, height: Math.max(1, Math.round(width * (size ? size.height / size.width : 1.5))) };
+      const width = fit === "original" ? (size?.width ?? referenceWidth) * zoom : cellWidth;
+      return { width, height: Math.max(1, Math.round(width * (size ? size.height / size.width : estimatedRatio))) };
     });
     const height = Math.max(...cells.map(cell => cell.height));
     const width = cells.reduce((total, cell) => total + cell.width, space);
@@ -78,6 +80,36 @@ export function findRow(rows: ScrollRow[], y: number): number {
     else hi = mid;
   }
   return lo;
+}
+
+export interface ImageWindow {
+  start: number;
+  end: number;
+  first: number;
+  after: number;
+  forward: boolean;
+}
+
+export function scrollWindow(layout: ScrollLayout, top: number, height: number, forward: boolean, fast: boolean) {
+  const { rows } = layout;
+  const from = (y: number) => rows[findRow(rows, y)].start;
+  const through = (y: number) => rows[findRow(rows, y)].end;
+  const first = from(top);
+  const after = through(top + height);
+  const ahead = fast ? 6 : 3;
+  const start = Math.max(0, first - (forward ? 24 : 64), from(top - height * (forward ? 1.5 : ahead)));
+  const end = Math.min(rows.at(-1)!.end, after + (forward ? 64 : 24), through(top + height * (forward ? 1 + ahead : 2.5)));
+  const renderStart = findRow(rows, top - height);
+  const renderEnd = findRow(rows, top + 2 * height) + 1;
+  return { renderStart, renderEnd, images: { start, end, first, after, forward } };
+}
+
+export function imagePriority(window: ImageWindow): number[] {
+  const { start, end, first, after, forward } = window;
+  const visible = Array.from({ length: after - first }, (_, i) => first + i);
+  const before = Array.from({ length: first - start }, (_, i) => first - 1 - i);
+  const next = Array.from({ length: end - after }, (_, i) => after + i);
+  return forward ? visible.concat(next, before) : visible.concat(before, next);
 }
 
 export function readLocation(

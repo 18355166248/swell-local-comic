@@ -19,7 +19,7 @@ import { findInteractiveControl, isKeyOwningWidget } from "../utils/keyboardTarg
 export default function ComicViewer() {
   const navigate = useNavigate();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const { state, actions, noNextChapter } = useComicViewer(scrollContainerRef);
+  const { state, actions, noNextChapter } = useComicViewer();
   const [searchParams, setSearchParams] = useSearchParams();
   const [restoreHistory, setRestoreHistory] = useState<ReadingHistory | null>(
     null,
@@ -116,8 +116,14 @@ export default function ComicViewer() {
     persistCurrentReading();
     actions.loadNextFolder();
   }, [actions, persistCurrentReading]);
-  const nextPage = useCallback(() => { persistCurrentReading(); actions.nextPage(); }, [actions, persistCurrentReading]);
-  const prevPage = useCallback(() => { persistCurrentReading(); actions.prevPage(); }, [actions, persistCurrentReading]);
+  const nextPage = useCallback(() => {
+    if (state.currentIndex === state.files.length - 1) persistCurrentReading();
+    void actions.nextPage();
+  }, [actions, persistCurrentReading, state.currentIndex, state.files.length]);
+  const prevPage = useCallback(() => {
+    if (state.currentIndex === 0) persistCurrentReading();
+    void actions.prevPage();
+  }, [actions, persistCurrentReading, state.currentIndex]);
   const toggleViewMode = useCallback(() => {
     void actions.toggleViewMode(imageViewerRef.current?.flushScrollPosition() ?? null);
   }, [actions]);
@@ -174,7 +180,7 @@ export default function ComicViewer() {
     if (state.files.length === 0) return;
     const frame = requestAnimationFrame(() => imageViewerRef.current?.focusSurface());
     return () => cancelAnimationFrame(frame);
-  }, [state.folderPath, state.viewMode, state.files.length, state.isImageLoading]);
+  }, [state.folderPath, state.viewMode, state.files.length, state.isImageLoading, state.isLoading]);
 
   const chapterSequence = useMemo(() => {
     if (!state.folderPath) return [];
@@ -310,8 +316,6 @@ export default function ComicViewer() {
     }
   }, [searchParams, setSearchParams, handleFolderSelect, actions]);
 
-  const progressValue = state.loadingProgress || 0;
-  const progressCount = state.scrollImageStates.filter((status) => status === "ready" || status === "error").length;
   const totalCount = state.files.length;
   const scrolling = state.viewMode === "scroll";
   const atEnd = totalCount > 0 && !state.isLoading && !state.isImageLoading && (scrolling
@@ -329,7 +333,7 @@ export default function ComicViewer() {
         <div data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-3">
           <span className="truncate font-medium" title={state.folderName}>{state.folderName || "Swell Comic"}</span>
           {totalCount > 0 && <span className="reader-page-count text-xs tabular-nums text-slate-300"><span>第 </span>{state.currentIndex + 1} / {totalCount}<span> 页</span></span>}
-          {state.isBackgroundLoading && <span role="status" className="hidden shrink-0 text-xs text-slate-400 md:inline">后台加载 {progressCount}/{totalCount}</span>}
+          {state.isBackgroundLoading && <span role="status" className="hidden shrink-0 text-xs text-slate-400 md:inline">正在预载邻页…</span>}
         </div>
         <button type="button" aria-label="阅读设置" className="ui-button" aria-expanded={settingsOpen} aria-controls="reader-settings" onClick={toggleSettings}>设置</button>
         {totalCount > 0 && <button type="button" onClick={toggleImmersive} aria-pressed={isImmersive} className="ui-button">{isImmersive ? "退出沉浸" : "进入沉浸"}</button>}
@@ -416,7 +420,7 @@ export default function ComicViewer() {
               imageUrls={state.imageUrls}
               scrollImageStates={state.scrollImageStates}
               scrollImageSizes={state.scrollImageSizes}
-              isLayoutReady={state.isScrollLayoutReady}
+              onLoadWindow={actions.loadWindow}
               onRestorationEnd={actions.finishScrollRestoration}
               files={state.files}
               scrollRequest={state.scrollRequest}
@@ -471,19 +475,8 @@ export default function ComicViewer() {
 
         </div>
         {state.isLoading && (
-          <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70">
-            <div className="rounded-xl border border-white/10 bg-gray-800 px-6 py-5 text-center shadow-2xl">
-              <div className="mb-4 text-lg text-white">正在加载图片...</div>
-              <div className="mb-2 h-2 w-72 rounded-full bg-gray-700">
-                <div
-                  className="h-2 rounded-full bg-blue-600 transition-all duration-300"
-                  style={{ width: `${progressValue}%` }}
-                />
-              </div>
-              <div className="text-sm text-gray-300">
-                {progressValue}% ({progressCount} / {totalCount})
-              </div>
-            </div>
+          <div role="status" className="absolute inset-0 z-50 flex items-center justify-center bg-[#090e14]">
+            <span className="text-sm text-slate-300">正在加载图片...</span>
           </div>
         )}
         {state.error && !state.isLoading && (

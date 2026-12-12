@@ -95,7 +95,7 @@ test("a pending page-anchor restore does not replace an absent pixel position wi
   assert.equal(history.scrollHeight, undefined);
 });
 
-const { buildScrollLayout, readLocation, locateReadingPoint } = await import(
+const { buildScrollLayout, readLocation, locateReadingPoint, scrollWindow, imagePriority } = await import(
   await getModuleUrl(new URL("../src/utils/scrollLayout.ts", import.meta.url))
 );
 
@@ -148,4 +148,35 @@ test("equal-width comic strips retain a continuous column through short slices",
   assert.equal(layout.rows[3].top, 16 + 800 + 608 + 104);
   const grouped = buildScrollLayout(sizes, 2, layoutOptions(600));
   assert.equal(grouped.rows.length, 2);
+});
+
+test("long chapters keep the visible rows ahead of directional prefetch after fast jumps", () => {
+  const sizes = Array.from({ length: 1109 }, (_, i) => ({ width: 720, height: i % 4 === 0 ? 608 : 800 }));
+  const layout = buildScrollLayout(sizes, 1, { ...layoutOptions(600), fit: "auto" });
+  for (const top of [0, layout.byIndex[552].top + 37, layout.height - 800]) {
+    for (const forward of [true, false]) {
+      const normal = scrollWindow(layout, top, 800, forward, false);
+      const fast = scrollWindow(layout, top, 800, forward, true);
+      const { start, first, after, end } = fast.images;
+      assert.ok(first >= start && after <= end && end <= sizes.length);
+      assert.ok(fast.renderEnd - fast.renderStart <= 6);
+      assert.ok(fast.renderStart <= first && fast.renderEnd >= after);
+      const queue = imagePriority(fast.images);
+      assert.equal(new Set(queue).size, end - start);
+      assert.ok(queue.length < 16);
+      assert.equal(queue[0], first);
+      if (first > 0 && after < sizes.length) {
+        assert.equal(queue[after - first], forward ? after : first - 1);
+        assert.ok(queue.length > imagePriority(normal.images).length);
+      }
+    }
+  }
+});
+
+test("a short strip can be jumped to even when it ends above the usual reading line", () => {
+  const pages = [800, 104, 800, 800].map(height => ({ width: 720, height }));
+  const files = pages.map((_, i) => ({ name: i + ".jpg" }));
+  const layout = buildScrollLayout(pages, 1, { ...layoutOptions(600), fit: "auto" });
+  const top = locateReadingPoint(layout, 800, { index: 1 }, files);
+  assert.equal(readLocation(files, layout, top, 800, 1).index, 1);
 });
