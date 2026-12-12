@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback } from "react";
+import { useRef, useEffect } from "react";
 import type { ViewMode } from "../types";
 import { isKeyOwningWidget } from "../utils/keyboardTarget";
 
@@ -162,19 +162,4 @@ export function useScrollKeyboard({
       clearAll();
     };
   }, [viewMode, scrollContainerRef]);
-
-  // ---- 屏幕按钮用的 smooth 滚动（保留给 ImageViewer 的按钮点击） ----
-  const handleScrollUp = useCallback(() => {
-    const c = scrollContainerRef.current;
-    if (!c) return;
-    c.scrollBy({ top: -(c.clientHeight * scrollRatio * TAP_MULTIPLIER), behavior: "smooth" });
-  }, [scrollRatio, scrollContainerRef]);
-
-  const handleScrollDown = useCallback(() => {
-    const c = scrollContainerRef.current;
-    if (!c) return;
-    c.scrollBy({ top: c.clientHeight * scrollRatio * TAP_MULTIPLIER, behavior: "smooth" });
-  }, [scrollRatio, scrollContainerRef]);
-
-  return { handleScrollUp, handleScrollDown };
 }

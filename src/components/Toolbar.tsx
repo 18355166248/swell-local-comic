@@ -317,6 +317,10 @@ export default function Toolbar({
                 </div>
               )}
 
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <input type="checkbox" checked={display.progress} onChange={e => onDisplayChange({ progress: e.target.checked })} />
+                沉浸时显示底部进度条
+              </label>
               {onToggleFullscreen && (
                 <button type="button" onClick={onToggleFullscreen} className="ui-button flex w-full items-center justify-center gap-2 py-2" title="全屏看图（F），Esc 退出">
                   <FullscreenIcon size={15} aria-hidden="true" />全屏查看

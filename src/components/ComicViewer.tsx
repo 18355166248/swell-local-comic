@@ -12,7 +12,6 @@ import Navigation from "./Navigation";
 import PageImageTools from "./PageImageTools";
 import PageOverview from "./PageOverview";
 import { useReaderDisplay } from "../hooks/useReaderDisplay";
-import type { PageImageFit } from "../utils/pageImageLayout";
 import type { ChapterSequenceItem, ReadingHistory } from "../types";
 import { normalizeLibraryPathId } from "../utils/libraryUtils";
 import { findInteractiveControl, isKeyOwningWidget } from "../utils/keyboardTarget";
@@ -27,13 +26,13 @@ export default function ComicViewer() {
   );
   const { isFullscreen, fullscreenError, toggleFullscreen } = useNativeFullscreen();
   const [showPageOverview, setShowPageOverview] = useState(false);
-  const [activeReaderEdge, setActiveReaderEdge] = useState<"left" | "right" | null>(null);
+  const [activeReaderEdge, setActiveReaderEdge] = useState<"left" | "right" | "top" | null>(null);
+  const hideTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(hideTimer.current), []);
   const [isImmersive, setIsImmersive] = useState(() => localStorage.getItem("comic_reader_immersive") !== "false");
   const [settingsOpen, setSettingsOpen] = useState(() => !isImmersive && localStorage.getItem("comic_reader_settings_open") === "true");
   const { display, updateDisplay } = useReaderDisplay(state.folderPath, state.imageWidth !== 600);
   const pageImageFit = display.pageFit;
-  const setPageImageFit = (pageFit: PageImageFit) => updateDisplay({ pageFit });
-  const [scrollFullscreenFit, setScrollFullscreenFit] = useState<PageImageFit>("width");
   const hasProcessedOpenFolder = useRef(false);
   const hasProcessedContinueReading = useRef(false);
   const imageViewerRef = useRef<ImageViewerHandle>(null);
@@ -89,12 +88,15 @@ export default function ComicViewer() {
     }
   };
   const handleReaderPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "touch") return;
+    if (!isImmersive || event.buttons) return;
     const bounds = event.currentTarget.getBoundingClientRect();
-    const edgeWidth = Math.min(320, Math.max(120, bounds.width * 0.2));
+    const edgeWidth = Math.min(140, Math.max(76, bounds.width * 0.09));
     const x = event.clientX - bounds.left;
-    const nextEdge = x <= edgeWidth ? "left" : x >= bounds.width - edgeWidth ? "right" : null;
-    setActiveReaderEdge((current) => current === nextEdge ? current : nextEdge);
+    const next = event.clientY - bounds.top < 55 ? "top"
+      : x < edgeWidth ? "left" : x > bounds.width - edgeWidth ? "right" : null;
+    setActiveReaderEdge(next);
+    window.clearTimeout(hideTimer.current);
+    if (next) hideTimer.current = window.setTimeout(() => setActiveReaderEdge(null), 2200);
   };
 
   useEffect(() => {
@@ -307,24 +309,32 @@ export default function ComicViewer() {
   const progressValue = state.loadingProgress || 0;
   const progressCount = state.scrollImageStates.filter((status) => status === "ready" || status === "error").length;
   const totalCount = state.files.length;
-  const leftRailMode = isImmersive ? (activeReaderEdge === "left" ? "reader-rail-active" : "") : "reader-rail-pinned";
-  const rightRailMode = isImmersive ? (activeReaderEdge === "right" ? "reader-rail-active" : "") : "reader-rail-pinned";
-
+  const scrolling = state.viewMode === "scroll";
+  const overlay = isImmersive && totalCount > 0;
+  const rail = (side: "left" | "right") => `reader-rail-reveal reader-rail-reveal-${side} ${!overlay || activeReaderEdge === side ? "reader-rail-active" : ""}`;
+  const progress = scrolling && state.scrollHeight
+    ? (state.scrollPosition ?? 0) / state.scrollHeight : (state.currentIndex + 1) / Math.max(1, totalCount);
   return (
-    <div className="reader-layout" onPointerMove={handleReaderPointerMove} onPointerLeave={() => setActiveReaderEdge(null)} onClickCapture={handleReaderClickCapture}>
-      {!isFullscreen && isImmersive && totalCount > 0 && <div data-tauri-drag-region aria-hidden="true" className="reader-window-drag" />}
-      {totalCount > 0 && (isImmersive || isFullscreen) && <button type="button" onClick={toggleImmersive} aria-pressed={isImmersive} className={`reader-immersive-toggle ${isImmersive ? `reader-immersive-toggle-auto ${activeReaderEdge ? "reader-immersive-toggle-visible" : ""}` : ""}`}>{isImmersive ? "退出沉浸" : "进入沉浸"}</button>}
-      {!isFullscreen && (!isImmersive || totalCount === 0) && <header className="flex h-12 shrink-0 items-center gap-3 border-b border-white/10 bg-[#0c131c] pl-3 text-sm">
-        <button type="button" onClick={backToLibrary} className="ui-button !min-h-8 !px-3 !py-1">‹ <span className="hidden sm:inline">书库</span></button>
-        <div data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-3"><span className="truncate font-medium">{state.folderName || "Swell Comic"}</span><span className="hidden text-xs text-slate-500 md:inline">{state.viewMode === "scroll" ? "滚动阅读" : "分页阅读"}</span></div>
-        <button type="button" className="ui-button !min-h-8 !px-3 !py-1" aria-expanded={settingsOpen} aria-controls="reader-settings" onClick={toggleSettings}>阅读设置</button>
-        {totalCount > 0 && <button type="button" onClick={toggleImmersive} aria-pressed={isImmersive} className="ui-button !min-h-8 !px-3 !py-1">进入沉浸</button>}
-        <WindowControls onBeforeClose={persistCurrentReading} />
-      </header>}
+    <div className="reader-layout" onPointerMove={handleReaderPointerMove}
+      onPointerLeave={() => setActiveReaderEdge(null)} onClickCapture={handleReaderClickCapture}>
+      <header className={`reader-header ${overlay ? "reader-header-floating" : ""} ${activeReaderEdge === "top" || settingsOpen ? "reader-header-visible" : ""}`}>
+        <button type="button" onClick={backToLibrary} aria-label="返回书库" className="ui-button">‹ 书库</button>
+        <div data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-3">
+          <span className="truncate font-medium" title={state.folderName}>{state.folderName || "Swell Comic"}</span>
+          {totalCount > 0 && <span className="reader-page-count text-xs tabular-nums text-slate-300"><span>第 </span>{state.currentIndex + 1} / {totalCount}<span> 页</span></span>}
+          {state.isBackgroundLoading && <span role="status" className="hidden shrink-0 text-xs text-slate-400 md:inline">后台加载 {progressCount}/{totalCount}</span>}
+        </div>
+        <button type="button" aria-label="阅读设置" className="ui-button" aria-expanded={settingsOpen} aria-controls="reader-settings" onClick={toggleSettings}>设置</button>
+        {totalCount > 0 && <button type="button" onClick={toggleImmersive} aria-pressed={isImmersive} className="ui-button">{isImmersive ? "退出沉浸" : "进入沉浸"}</button>}
+        {isFullscreen
+          ? <button type="button" className="ui-button" onClick={toggleFullscreen}>退出全屏</button>
+          : <WindowControls onBeforeClose={persistCurrentReading} />}
+      </header>
+      {overlay && display.progress && <div className="reader-progress" aria-hidden="true"><div style={{ transform: `scaleX(${progress})` }} /></div>}
       <div className="relative flex min-h-0 flex-1">
       {fullscreenError && <div role="alert" className="selectable absolute right-4 top-4 z-[60] max-w-lg rounded-lg border border-amber-400/40 bg-[#1b1b18] px-4 py-3 text-sm text-amber-100 shadow-xl">{fullscreenError}</div>}
-      {!isFullscreen && settingsOpen && (
-        <div id="reader-settings" className="reader-settings">
+      {settingsOpen && (
+        <div id="reader-settings" className={`reader-settings ${overlay ? "reader-settings-overlay" : ""}`}>
           <Toolbar
             display={display}
             onDisplayChange={updateDisplay}
@@ -366,20 +376,6 @@ export default function ComicViewer() {
       <div
         className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
       >
-        {!isFullscreen && state.viewMode === "scroll" && state.files.length > 0 && <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0c1117] px-3 py-2 text-xs text-gray-300">
-          <div className="flex min-w-0 items-center gap-3">
-            <button type="button" disabled={state.isLoading} onClick={() => setShowPageOverview(true)} className="shrink-0 rounded-lg border border-blue-400/30 bg-blue-500/10 px-3 py-2 text-blue-100 hover:bg-blue-500/20 disabled:opacity-40">图片页览</button>
-            <span aria-live="polite" className="shrink-0 tabular-nums">第 {state.currentIndex + 1} / {state.files.length} 页</span>
-            {state.isBackgroundLoading && <span role="status" className="text-slate-500">后台加载 {progressCount}/{totalCount}</span>}
-            <span className="hidden max-w-48 truncate text-gray-500 xl:inline" title={state.files[state.currentIndex]?.name}>{state.files[state.currentIndex]?.name}</span>
-          </div>
-          <div role="group" aria-label="图片缩放" className="flex items-center gap-1">
-            <span className="mr-2 hidden text-gray-500 2xl:inline">Ctrl + 滚轮缩放 · 放大后可拖拽</span>
-            <button type="button" onClick={actions.zoomOut} disabled={state.zoom <= 0.5} aria-label="缩小图片" className="rounded-lg px-3 py-2 hover:bg-white/10 disabled:opacity-30">缩小</button>
-            <button type="button" onClick={actions.resetZoom} title="重置缩放" className="min-w-20 rounded-lg border border-white/10 px-3 py-2 hover:bg-white/10">{Math.round(state.zoom * 100)}%</button>
-            <button type="button" onClick={actions.zoomIn} disabled={state.zoom >= 3} aria-label="放大图片" className="rounded-lg px-3 py-2 hover:bg-white/10 disabled:opacity-30">放大</button>
-          </div>
-        </div>}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="relative flex-1 overflow-hidden">
             {restoreHistory && (
@@ -425,63 +421,36 @@ export default function ComicViewer() {
               isLoading={state.isLoading}
               isImageLoading={state.isImageLoading}
               imagesPerGroup={state.imagesPerGroup}
-              isFullscreen={isFullscreen}
-              isImmersive={isImmersive}
-              onToggleFullscreen={toggleFullscreen}
               currentIndex={state.currentIndex}
-              totalFiles={state.files.length}
-              scrollPositionRatio={
-                state.viewMode === "scroll" &&
-                (state.scrollHeight ?? 0) > 0 &&
-                state.scrollPosition !== undefined
-                  ? state.scrollPosition / (state.scrollHeight ?? 1)
-                  : undefined
-              }
               pageImageFit={pageImageFit}
-              fullscreenImageFit={state.viewMode === "page" ? pageImageFit : scrollFullscreenFit}
-              onFullscreenImageFitChange={state.viewMode === "page" ? setPageImageFit : setScrollFullscreenFit}
             />
-            {state.viewMode === "scroll" && !isFullscreen && isImmersive && state.files.length > 0 && (
-              <div className={`reader-rail-reveal reader-rail-reveal-left ${activeReaderEdge === "left" ? "reader-rail-active" : ""}`}>
-                <button type="button" className="reader-rail-hotspot" aria-label="显示阅读入口" title="鼠标进入左侧显示阅读入口" />
-                <nav aria-label="阅读入口" className="reader-side-rail reader-rail-left text-xs">
-                  <button type="button" onClick={toggleSettings} aria-label="阅读设置" aria-expanded={settingsOpen} aria-controls="reader-settings" className="h-9 w-10 rounded-lg hover:bg-white/10">设置</button>
-                  <button type="button" onClick={backToLibrary} aria-label="返回书库" className="h-9 w-10 rounded-lg hover:bg-white/10">书库</button>
-                </nav>
+            {totalCount > 0 && <>
+              <div className={rail("left")}>
+                <Navigation
+                  files={state.files}
+                  currentIndex={state.currentIndex}
+                  onPrevPage={scrolling ? () => scrollByPage(-1) : prevPage}
+                  onNextPage={scrolling ? () => scrollByPage(1) : nextPage}
+                  onGoToPage={actions.goToPage}
+                  onLoadNextFolder={loadNextFolder}
+                  onPageOverview={() => setShowPageOverview(true)}
+                  scrolling={scrolling}
+                />
               </div>
-            )}
-            {state.viewMode === "page" && !isFullscreen && state.files.length > 0 && (
-              <>
-                <div className={`reader-rail-reveal reader-rail-reveal-left ${leftRailMode}`}>
-                  {isImmersive && <button type="button" className="reader-rail-hotspot" aria-label="显示分页导航" title="鼠标进入左侧显示分页导航" />}
-                  <Navigation
-                    files={state.files}
-                    currentIndex={state.currentIndex}
-                    onPrevPage={prevPage}
-                    onNextPage={nextPage}
-                    onGoToPage={actions.goToPage}
-                    onLoadNextFolder={loadNextFolder}
-                    onPageOverview={() => setShowPageOverview(true)}
-                    onBackToLibrary={backToLibrary}
-                    onToggleSettings={toggleSettings}
-                    settingsOpen={settingsOpen}
-                    immersive={isImmersive}
-                  />
-                </div>
-                <div className={`reader-rail-reveal reader-rail-reveal-right ${rightRailMode}`}>
-                  {isImmersive && <button type="button" className="reader-rail-hotspot" aria-label="显示图片工具" title="鼠标进入右侧显示图片工具" />}
-                  <PageImageTools
-                    fit={pageImageFit}
-                    onFitChange={setPageImageFit}
-                    zoom={state.zoom}
-                    onZoomIn={actions.zoomIn}
-                    onZoomOut={actions.zoomOut}
-                    onResetZoom={actions.resetZoom}
-                    onToggleFullscreen={toggleFullscreen}
-                  />
-                </div>
-              </>
-            )}
+              <div className={rail("right")}>
+                <PageImageTools
+                  mode={state.viewMode}
+                  fullscreen={isFullscreen}
+                  display={display}
+                  onDisplayChange={updateDisplay}
+                  zoom={state.zoom}
+                  onZoomIn={actions.zoomIn}
+                  onZoomOut={actions.zoomOut}
+                  onResetZoom={actions.resetZoom}
+                  onToggleFullscreen={toggleFullscreen}
+                />
+              </div>
+            </>}
           </div>
 
         </div>

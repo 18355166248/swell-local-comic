@@ -4,8 +4,6 @@ import type { Ref, PointerEvent as ReactPointerEvent } from "react";
 import { DEFAULT_SCROLL_RATIO } from "../utils/fileUtils";
 import type { ViewMode } from "../types";
 import { buildScrollLayout } from "../utils/scrollLayout";
-import { ChevronDownIcon, ChevronUpIcon, FullscreenIcon, NextChapterIcon } from "./Icons";
-import { FullscreenOverlay } from "./FullscreenOverlay";
 import { useScrollKeyboard } from "../hooks/useScrollKeyboard";
 import { useScrollPosition } from "../hooks/useScrollPosition";
 import type { ReadingAnchor, ScrollPositionSnapshot, ScrollRequest } from "../utils/readerPosition";
@@ -46,15 +44,8 @@ interface ImageViewerProps {
   isLoading?: boolean; // 是否正在加载
   isImageLoading?: boolean;
   imagesPerGroup?: number; // 每组图片数量，默认1（每张图片单独显示），可以配置成5（每5张合成一张）
-  isFullscreen?: boolean;
-  isImmersive?: boolean;
-  onToggleFullscreen?: () => void;
   currentIndex?: number;
-  totalFiles?: number;
-  scrollPositionRatio?: number; // 滚动模式下的滚动进度 0-1
-  pageImageFit?: PageImageFit;
-  fullscreenImageFit?: PageImageFit;
-  onFullscreenImageFitChange?: (mode: PageImageFit) => void;
+  pageImageFit: PageImageFit;
 }
 
 export default function ImageViewer({
@@ -82,15 +73,8 @@ export default function ImageViewer({
   isLoading = false,
   isImageLoading = false,
   imagesPerGroup = 1,
-  isFullscreen = false,
-  isImmersive = true,
-  onToggleFullscreen,
   currentIndex = 0,
-  totalFiles = 0,
-  scrollPositionRatio,
-  pageImageFit = "height",
-  fullscreenImageFit = "height",
-  onFullscreenImageFitChange,
+  pageImageFit,
 }: ImageViewerProps) {
   const pageContainerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -117,9 +101,6 @@ export default function ImageViewer({
     if (isKeyOwningWidget(active)) return;
     element.focus({ preventScroll: true });
   }, [viewMode, scrollContainerRef]);
-  /** 判定「已到底部」的阈值：距离底部小于等于此像素视为到底 */
-  const AT_BOTTOM_THRESHOLD = 5;
-
   useEffect(() => {
     const container = viewMode === "scroll" ? scrollContainerRef.current : pageContainerRef.current;
     if (!container) return;
@@ -130,7 +111,7 @@ export default function ImageViewer({
     };
     container.addEventListener("wheel", handleWheel, { passive: false });
     return () => container.removeEventListener("wheel", handleWheel);
-  }, [viewMode, imageUrl, imageUrls.length, onWheel, isLoading, isFullscreen, fullscreenImageFit, scrollContainerRef]);
+  }, [viewMode, imageUrl, imageUrls.length, onWheel, isLoading, scrollContainerRef]);
 
   const pageCenter = useRef<{ url: string; x: number; y: number } | null>(null);
   useLayoutEffect(() => {
@@ -143,7 +124,7 @@ export default function ImageViewer({
       : location?.edge === "end" ? c.scrollHeight : 0;
     c.scrollTo({ left: (previous?.x ?? 0.5) * c.scrollWidth - c.clientWidth / 2, top });
     dragRef.current = null;
-  }, [imageUrl, currentFileName, anchor, viewMode, pageImageFit, fullscreenImageFit, isFullscreen, zoom, naturalSize, viewportSize]);
+  }, [imageUrl, currentFileName, anchor, viewMode, pageImageFit, zoom, naturalSize, viewportSize]);
 
   const dragHandlers = (enabled: boolean) => ({
     onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -191,9 +172,9 @@ export default function ImageViewer({
 
   const layout = useMemo(() => buildScrollLayout(scrollImageSizes, imagesPerGroup, {
     width: imageWidth, zoom, viewport: scrollSize.width,
-    fit: isFullscreen ? fullscreenImageFit === "original" ? "original" : "width" : display.scrollFit,
+    fit: display.scrollFit,
     gap: display.gap, separateWide: display.separateWide, singleWidth: display.singleWidth,
-  }), [scrollImageSizes, imagesPerGroup, isFullscreen, fullscreenImageFit, scrollSize, imageWidth, zoom, display]);
+  }), [scrollImageSizes, imagesPerGroup, scrollSize, imageWidth, zoom, display]);
   const canPanScroll = layout.width > scrollSize.width;
   const centerX = useRef(0.5);
   useLayoutEffect(() => {
@@ -230,32 +211,13 @@ export default function ImageViewer({
     enabled: viewMode === "scroll" && !isLoading && scrollSize.width > 0,
     ready: isLayoutReady, onChange: onScrollPositionChange, onRestored: onRestorationEnd,
   });
-  const { handleScrollUp, handleScrollDown } = useScrollKeyboard({
+  useScrollKeyboard({
     viewMode, scrollRatio, scrollContainerRef,
     onLoadNextFolderAtBottom: onLoadNextFolder,
     isLoading, onScrollIntent: cancelPendingRestore,
     onEngageReader: focusSurface,
   });
   useImperativeHandle(readerRef, () => ({ flushScrollPosition, cancelRestoration: cancelPendingRestore, focusSurface }), [flushScrollPosition, cancelPendingRestore, focusSurface]);
-  // 向下滚动：若已在底部则加载下一文件夹，否则执行滚动（需用户主动点击/S键触发）
-  const handleScrollDownClick = useCallback(() => {
-    const container = scrollContainerRef.current;
-    if (!container) {
-      handleScrollDown();
-      return;
-    }
-    const { scrollTop, scrollHeight, clientHeight } = container;
-    const distanceToBottom = scrollHeight - scrollTop - clientHeight;
-    if (
-      onLoadNextFolder &&
-      distanceToBottom <= AT_BOTTOM_THRESHOLD &&
-      !isLoading
-    ) {
-      onLoadNextFolder();
-    } else {
-      handleScrollDown();
-    }
-  }, [handleScrollDown, onLoadNextFolder, isLoading, scrollContainerRef]);
 
   if (viewMode === "page" && isImageLoading && !imageUrl) {
     return <div role="status" className="flex h-full items-center justify-center text-sm text-gray-400">正在加载第 {currentIndex + 1} 页…</div>;
@@ -287,17 +249,6 @@ export default function ImageViewer({
   if (viewMode === "scroll") {
     return (
       <div className="h-full relative">
-        {/* 非全屏时的全屏快捷按钮 */}
-        {!isFullscreen && onToggleFullscreen && totalFiles > 0 && (
-          <button
-            onClick={onToggleFullscreen}
-            className="absolute top-4 right-16 z-20 p-2 rounded-lg bg-black/40 hover:bg-black/60 text-white transition-colors"
-            title="全屏看图"
-            aria-label="全屏"
-          >
-            <FullscreenIcon className="h-6 w-6" />
-          </button>
-        )}
         <div
           ref={scrollContainerRef}
           role="region"
@@ -321,51 +272,6 @@ export default function ImageViewer({
             {scrollGroups}
           </div>
         </div>
-        {/* 悬浮滚动按钮 & 下一文件夹按钮（全屏时隐藏） */}
-        {!isFullscreen && (
-        <div className="absolute right-6 top-1/2 -translate-y-1/2 flex flex-col gap-3 z-10">
-          <button
-            onClick={() => { cancelPendingRestore(); handleScrollUp(); }}
-            className="scroll-btn bg-[#152130]/90 hover:bg-[#243750] border border-white/15 rounded-full w-10 h-10 flex items-center justify-center shadow-lg transition-colors"
-            aria-label="向上滚动"
-          >
-            <ChevronUpIcon size={20} className="text-slate-200" />
-          </button>
-          <button
-            onClick={() => { cancelPendingRestore(); handleScrollDownClick(); }}
-            className="scroll-btn bg-[#152130]/90 hover:bg-[#243750] border border-white/15 rounded-full w-10 h-10 flex items-center justify-center shadow-lg transition-colors"
-            aria-label="向下滚动"
-          >
-            <ChevronDownIcon size={20} className="text-slate-200" />
-          </button>
-          {onLoadNextFolder && (
-            <button
-              onClick={onLoadNextFolder}
-              disabled={isLoading}
-              className="scroll-btn bg-[#152130]/90 hover:bg-[#243750] border border-white/15 rounded-full w-10 h-10 flex items-center justify-center shadow-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-label="下一文件夹 (D)"
-              title="下一文件夹 (D)"
-            >
-              <NextChapterIcon size={20} className="text-slate-200" />
-            </button>
-          )}
-        </div>
-        )}
-        {/* 全屏模式：进度、适配方式和可键盘访问的退出按钮 */}
-        {isFullscreen && onToggleFullscreen && totalFiles > 0 && (
-          <FullscreenOverlay
-            immersive={isImmersive}
-            progressText={
-              scrollPositionRatio !== undefined
-                ? `${currentIndex + 1} / ${totalFiles} · ${Math.round(scrollPositionRatio * 100)}%`
-                : `${currentIndex + 1} / ${totalFiles}`
-            }
-            fit={fullscreenImageFit === "height" ? "contain" : fullscreenImageFit}
-            onFitChange={onFullscreenImageFitChange}
-            onToggleFullscreen={onToggleFullscreen}
-            scrollMode
-          />
-        )}
       </div>
     );
   }
@@ -375,7 +281,7 @@ export default function ImageViewer({
   const { width: displayWidth, height: displayHeight } = getPageImageLayout(
     currentNaturalSize,
     viewportSize,
-    isFullscreen ? fullscreenImageFit : pageImageFit,
+    pageImageFit,
     zoom,
   );
   const canPanPage = displayWidth > viewportSize.width || displayHeight > viewportSize.height;
@@ -408,16 +314,6 @@ export default function ImageViewer({
           />
         </div>
       </div>
-      {/* 全屏模式：进度、适配方式和可键盘访问的退出按钮 */}
-      {isFullscreen && onToggleFullscreen && totalFiles > 0 && (
-        <FullscreenOverlay
-          immersive={isImmersive}
-          progressText={`${currentIndex + 1} / ${totalFiles}`}
-          fit={fullscreenImageFit}
-          onFitChange={onFullscreenImageFitChange}
-          onToggleFullscreen={onToggleFullscreen}
-        />
-      )}
     </div>
   );
 }
