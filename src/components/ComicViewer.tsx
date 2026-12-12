@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useComicViewer } from "../hooks/useComicViewer";
@@ -19,7 +19,7 @@ import { findInteractiveControl, isKeyOwningWidget } from "../utils/keyboardTarg
 export default function ComicViewer() {
   const navigate = useNavigate();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const { state, actions } = useComicViewer(scrollContainerRef);
+  const { state, actions, noNextChapter } = useComicViewer(scrollContainerRef);
   const [searchParams, setSearchParams] = useSearchParams();
   const [restoreHistory, setRestoreHistory] = useState<ReadingHistory | null>(
     null,
@@ -138,7 +138,7 @@ export default function ComicViewer() {
       loadNextFolder();
       return;
     }
-    container.scrollBy({ top: direction * container.clientHeight * scrollRatio * 0.85, behavior: "smooth" });
+    container.scrollBy({ top: direction * container.clientHeight * scrollRatio, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }, [loadNextFolder, scrollRatio, actions]);
 
   const scrollToEdge = useCallback((edge: "start" | "end") => {
@@ -176,7 +176,8 @@ export default function ComicViewer() {
     return () => cancelAnimationFrame(frame);
   }, [state.folderPath, state.viewMode, state.files.length, state.isImageLoading]);
 
-  const chapterSequence = (() => {
+  const chapterSequence = useMemo(() => {
+    if (!state.folderPath) return [];
     const rawSequence = sessionStorage.getItem("comicChapterSequence");
     if (!rawSequence) {
       return [];
@@ -188,21 +189,24 @@ export default function ComicViewer() {
       console.error("解析章节序列失败:", error);
       return [];
     }
-  })();
+  }, [state.folderPath]);
 
-  const currentChapterIndex = (() => {
+  const currentChapterIndex = useMemo(() => {
     if (!state.folderPath) return -1;
     const currentPathId = normalizeLibraryPathId(state.folderPath);
     return chapterSequence.findIndex(
       (item) => normalizeLibraryPathId(item.path) === currentPathId,
     );
-  })();
+  }, [chapterSequence, state.folderPath]);
 
   const prevChapter = currentChapterIndex > 0 ? chapterSequence[currentChapterIndex - 1] : null;
   const nextChapter =
     currentChapterIndex >= 0 && currentChapterIndex < chapterSequence.length - 1
       ? chapterSequence[currentChapterIndex + 1]
       : null;
+
+  const lastChapter = noNextChapter || (currentChapterIndex >= 0 && !nextChapter);
+  const firstChapter = currentChapterIndex === 0;
 
   const openChapterBySequence = useCallback(
     async (chapter: ChapterSequenceItem | null) => {
@@ -310,6 +314,9 @@ export default function ComicViewer() {
   const progressCount = state.scrollImageStates.filter((status) => status === "ready" || status === "error").length;
   const totalCount = state.files.length;
   const scrolling = state.viewMode === "scroll";
+  const atEnd = totalCount > 0 && !state.isLoading && !state.isImageLoading && (scrolling
+    ? state.scrollHeight !== undefined && (state.scrollPosition ?? 0) >= state.scrollHeight - 2
+    : state.currentIndex === totalCount - 1);
   const overlay = isImmersive && totalCount > 0;
   const rail = (side: "left" | "right") => `reader-rail-reveal reader-rail-reveal-${side} ${!overlay || activeReaderEdge === side ? "reader-rail-active" : ""}`;
   const progress = scrolling && state.scrollHeight
@@ -348,7 +355,7 @@ export default function ComicViewer() {
             currentChapterNumber={
               currentChapterIndex >= 0 ? currentChapterIndex + 1 : undefined
             }
-            totalChapters={chapterSequence.length || undefined}
+            totalChapters={currentChapterIndex >= 0 ? chapterSequence.length : undefined}
             prevChapterName={prevChapter?.name}
             nextChapterName={nextChapter?.name}
             folderName={state.folderName}
@@ -424,6 +431,11 @@ export default function ComicViewer() {
               currentIndex={state.currentIndex}
               pageImageFit={pageImageFit}
             />
+            {atEnd && lastChapter && !state.error && (
+              <div role="status" className="pointer-events-none absolute inset-x-0 bottom-2 z-10 flex justify-center">
+                <span className="rounded-lg border border-white/15 bg-[#0c131c]/95 px-3 py-1.5 text-xs text-slate-200">已读至全书末尾</span>
+              </div>
+            )}
             {totalCount > 0 && <>
               <div className={rail("left")}>
                 <Navigation
@@ -435,6 +447,10 @@ export default function ComicViewer() {
                   onLoadNextFolder={loadNextFolder}
                   onPageOverview={() => setShowPageOverview(true)}
                   scrolling={scrolling}
+                  disableNext={lastChapter}
+                  atEnd={atEnd}
+                  disablePrevious={firstChapter && !scrolling && state.currentIndex === 0}
+                  loading={Boolean(state.isLoading)}
                 />
               </div>
               <div className={rail("right")}>

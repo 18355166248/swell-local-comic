@@ -63,7 +63,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
   const [loadingProgress, setLoadingProgress] = useState<number>(0);
   const isLoadingNextFolderRef = useRef(false);
   const isLoadingPrevFolderRef = useRef(false);
-  const hasNoMoreFoldersRef = useRef(false);
+  const [noNextChapter, setNoNextChapter] = useState(false);
   const hasNoPreviousFoldersRef = useRef(false);
   const isLoadingRef = useRef(false);
   const imageResourcesRef = useRef<ReturnType<typeof createReaderImageResources> | null>(null);
@@ -287,7 +287,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
       setImageUrl(firstUrl);
       isLoadingNextFolderRef.current = false;
       isLoadingPrevFolderRef.current = false;
-      hasNoMoreFoldersRef.current = false;
+      setNoNextChapter(false);
       hasNoPreviousFoldersRef.current = false;
 
       if (targetMode === "scroll") {
@@ -346,7 +346,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
         (!fromEmptyFolder && isLoadingRef.current) ||
         isLoadingNextFolderRef.current ||
         isLoadingPrevFolderRef.current ||
-        hasNoMoreFoldersRef.current
+        noNextChapter
       ) {
         return;
       }
@@ -374,7 +374,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
           ) {
             nextFolder = sequence[currentSequenceIndex + 1];
           } else if (currentSequenceIndex === sequence.length - 1) {
-            hasNoMoreFoldersRef.current = true;
+            setNoNextChapter(true);
             isLoadingNextFolderRef.current = false;
             return;
           }
@@ -390,7 +390,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
       }
       if (lookupRequestId !== folderRequestRef.current) return;
       if (!nextFolder) {
-        hasNoMoreFoldersRef.current = true;
+        setNoNextChapter(true);
         isLoadingNextFolderRef.current = false;
         return;
       }
@@ -419,7 +419,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
           }
         }
         if (!nextFolder) {
-          hasNoMoreFoldersRef.current = true;
+          setNoNextChapter(true);
           throw new Error("后续章节没有可阅读的图片");
         }
         if (requestId !== folderRequestRef.current) return;
@@ -473,7 +473,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
         if (requestId === folderRequestRef.current) isLoadingNextFolderRef.current = false;
       }
     },
-    [viewMode, files, currentIndex, imageResources, clearScrollImages, loadScrollImages, getOrLoadImageFile, finishScrollRestoration]
+    [viewMode, files, currentIndex, imageResources, clearScrollImages, loadScrollImages, getOrLoadImageFile, finishScrollRestoration, noNextChapter]
   );
 
   /**
@@ -591,7 +591,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
         setFiles(sortedNewFiles);
         setImageUrl(lastUrl);
         setLoadingProgress(100);
-        hasNoMoreFoldersRef.current = false;
+        setNoNextChapter(false);
       } catch (error) {
         console.error("加载上一文件夹失败:", error);
         if (requestId === folderRequestRef.current) {
@@ -858,5 +858,5 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
     isLoading, isImageLoading, loadingProgress, error,
   ]);
 
-  return { state, actions };
+  return { state, actions, noNextChapter };
 };

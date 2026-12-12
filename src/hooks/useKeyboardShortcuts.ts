@@ -1,6 +1,6 @@
 import { useEffect, useCallback } from "react";
 import type { ViewMode } from "../types";
-import { isKeyOwningWidget } from "../utils/keyboardTarget";
+import { findInteractiveControl, isKeyOwningWidget } from "../utils/keyboardTarget";
 
 /** 阅读器会消费的按键；命中后先把键盘焦点收回画面，避免焦点留在工具按钮上。 */
 const READER_SHORTCUT_KEYS: ReadonlySet<string> = new Set([
@@ -59,6 +59,11 @@ export function useKeyboardShortcuts({
       // 按钮/链接不再吞掉翻页键，否则点过工具按钮后方向键会失效。
       if (isKeyOwningWidget(e.target)) return;
       if (!READER_SHORTCUT_KEYS.has(e.key)) return;
+      if (e.key === " " && findInteractiveControl(e.target)) return;
+      if (e.repeat && ["f", "F", "m", "M"].includes(e.key)) {
+        e.preventDefault();
+        return;
+      }
 
       // 方向键一旦用于阅读，就把焦点收回画面，避免按钮被 :focus-visible 高亮成“选中”。
       onEngageReader?.();

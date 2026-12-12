@@ -153,7 +153,7 @@ export default function Toolbar({
   const shortcuts = [
     ["← / A", viewMode === "scroll" ? "向上滚动" : "上一页"],
     ["→ / D / 空格", viewMode === "scroll" ? "向下滚动" : "下一页"],
-    ["W / ↑ · S / ↓", "向上 / 向下滚动"],
+    ...(viewMode === "scroll" ? [["W / ↑ · S / ↓", "向上 / 向下滚动"], ["章末再次向下", "下一章"]] : []),
     ["PageUp / Down", viewMode === "scroll" ? "滚动" : "翻页"],
     ["Home / End", viewMode === "scroll" ? "顶部 / 底部" : "首页 / 尾页"],
     ["+ / − · 0", "缩放 / 重置"],
@@ -312,7 +312,7 @@ export default function Toolbar({
                       <label htmlFor={scrollRatioId} className="text-slate-400">滚动步长</label>
                       <span className="tabular-nums text-slate-300">{Math.round(scrollRatio * 100)}%</span>
                     </div>
-                    <input id={scrollRatioId} type="range" min={15} max={100} step={5} value={Math.round(scrollRatio * 100)} onChange={(event) => onScrollRatioChange(Number(event.target.value) / 100)} className="block w-full cursor-pointer accent-blue-500" />
+                    <input id={scrollRatioId} type="range" min={10} max={100} step={1} value={Math.round(scrollRatio * 100)} onChange={(event) => onScrollRatioChange(Number(event.target.value) / 100)} className="block w-full cursor-pointer accent-blue-500" />
                   </div>
                 </div>
               )}

@@ -16,7 +16,6 @@ interface UseScrollKeyboardOptions {
 const AT_BOTTOM_THRESHOLD = 5;
 const HOLD_DELAY_MS = 450;
 const HOLD_INTERVAL_MS = 150;
-const TAP_MULTIPLIER = 0.85;
 const HOLD_MULTIPLIER = 0.35;
 
 function isAtBottom(container: HTMLElement): boolean {
@@ -86,7 +85,7 @@ export function useScrollKeyboard({
         return;
       }
 
-      const tapDist = c.clientHeight * ratio * TAP_MULTIPLIER;
+      const tapDist = c.clientHeight * ratio;
       const holdDist = c.clientHeight * ratio * HOLD_MULTIPLIER;
 
       if (e.repeat) {
