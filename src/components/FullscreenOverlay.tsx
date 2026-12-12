@@ -18,8 +18,8 @@ export function FullscreenOverlay({
   immersive = true,
 }: FullscreenOverlayProps) {
   const modes: Array<{ value: PageImageFit; label: string }> = scrollMode
-    ? [{ value: "contain", label: "适应宽度" }, { value: "original", label: "原图宽度" }]
-    : [{ value: "height", label: "铺满高度" }, { value: "contain", label: "完整显示" }, { value: "original", label: "原图大小" }];
+    ? [{ value: "width", label: "适应宽度" }, { value: "original", label: "原图宽度" }]
+    : [{ value: "auto", label: "自动" }, { value: "width", label: "适宽" }, { value: "height", label: "铺满高度" }, { value: "contain", label: "完整显示" }, { value: "original", label: "原图大小" }];
 
   return (
     <div className="reader-fullscreen-chrome">

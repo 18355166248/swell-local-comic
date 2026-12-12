@@ -1,5 +1,6 @@
+import type { ReaderDisplay } from "../hooks/useReaderDisplay";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Ref } from "react";
+import type { Ref, PointerEvent as ReactPointerEvent } from "react";
 import { DEFAULT_SCROLL_RATIO } from "../utils/fileUtils";
 import type { ViewMode } from "../types";
 import { buildScrollLayout } from "../utils/scrollLayout";
@@ -7,7 +8,7 @@ import { ChevronDownIcon, ChevronUpIcon, FullscreenIcon, NextChapterIcon } from 
 import { FullscreenOverlay } from "./FullscreenOverlay";
 import { useScrollKeyboard } from "../hooks/useScrollKeyboard";
 import { useScrollPosition } from "../hooks/useScrollPosition";
-import type { ScrollPositionSnapshot, ScrollRequest } from "../utils/readerPosition";
+import type { ReadingAnchor, ScrollPositionSnapshot, ScrollRequest } from "../utils/readerPosition";
 import type { ReaderImageSize, ReaderImageState } from "../utils/readerImageResources";
 import { getPageImageLayout } from "../utils/pageImageLayout";
 import type { PageImageFit } from "../utils/pageImageLayout";
@@ -21,6 +22,8 @@ export interface ImageViewerHandle {
 }
 
 interface ImageViewerProps {
+  display: ReaderDisplay;
+  anchor?: ReadingAnchor;
   readerRef?: Ref<ImageViewerHandle>;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   imageUrl: string;
@@ -55,6 +58,8 @@ interface ImageViewerProps {
 }
 
 export default function ImageViewer({
+  display,
+  anchor,
   readerRef,
   scrollContainerRef,
   imageUrl,
@@ -125,18 +130,37 @@ export default function ImageViewer({
     };
     container.addEventListener("wheel", handleWheel, { passive: false });
     return () => container.removeEventListener("wheel", handleWheel);
-  }, [viewMode, imageUrl, onWheel, isLoading, isFullscreen, fullscreenImageFit, scrollContainerRef]);
+  }, [viewMode, imageUrl, imageUrls.length, onWheel, isLoading, isFullscreen, fullscreenImageFit, scrollContainerRef]);
 
+  const pageCenter = useRef<{ url: string; x: number; y: number } | null>(null);
   useLayoutEffect(() => {
-    if (viewMode !== "page") return;
-    const container = pageContainerRef.current;
-    if (!container) return;
-    container.scrollTo({
-      left: Math.max(0, (container.scrollWidth - container.clientWidth) / 2),
-      top: Math.max(0, (container.scrollHeight - container.clientHeight) / 2),
-    });
+    const c = pageContainerRef.current;
+    if (!c || naturalSize.url !== imageUrl || !viewportSize.width) return;
+    const previous = pageCenter.current?.url === imageUrl ? pageCenter.current : null;
+    const location = anchor && anchor.fileName === currentFileName ? anchor : null;
+    const top = previous ? previous.y * c.scrollHeight - c.clientHeight / 2
+      : location && !location.edge ? location.fraction * c.scrollHeight - location.viewport * c.clientHeight
+      : location?.edge === "end" ? c.scrollHeight : 0;
+    c.scrollTo({ left: (previous?.x ?? 0.5) * c.scrollWidth - c.clientWidth / 2, top });
     dragRef.current = null;
-  }, [imageUrl, viewMode, pageImageFit, fullscreenImageFit, isFullscreen, zoom, naturalSize, viewportSize]);
+  }, [imageUrl, currentFileName, anchor, viewMode, pageImageFit, fullscreenImageFit, isFullscreen, zoom, naturalSize, viewportSize]);
+
+  const dragHandlers = (enabled: boolean) => ({
+    onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+      if (viewMode === "scroll") cancelPendingRestore();
+      if (!enabled || event.button !== 0 || event.pointerType === "touch" || (event.target as Element).closest("button")) return;
+      const c = event.currentTarget;
+      dragRef.current = { x: event.clientX, y: event.clientY, left: c.scrollLeft, top: c.scrollTop };
+      c.setPointerCapture(event.pointerId);
+    },
+    onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+      const start = dragRef.current;
+      if (!start || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+      event.currentTarget.scrollLeft = start.left + start.x - event.clientX;
+      event.currentTarget.scrollTop = start.top + start.y - event.clientY;
+    },
+    onLostPointerCapture() { dragRef.current = null; },
+  });
 
   useEffect(() => {
     // 测量不滚动的外层容器：放大后滚动条出现不会反过来压缩基准尺寸，缩放倍率才稳定
@@ -165,32 +189,41 @@ export default function ImageViewer({
     return () => observer.disconnect();
   }, [scrollContainerRef, hasRows]);
 
-  const layout = useMemo(() => buildScrollLayout(
-    scrollImageSizes, imagesPerGroup,
-    isFullscreen && fullscreenImageFit !== "original" ? scrollSize.width : Math.min(scrollSize.width, imageWidth * zoom),
-  ), [scrollImageSizes, imagesPerGroup, isFullscreen, fullscreenImageFit, scrollSize, imageWidth, zoom]);
+  const layout = useMemo(() => buildScrollLayout(scrollImageSizes, imagesPerGroup, {
+    width: imageWidth, zoom, viewport: scrollSize.width,
+    fit: isFullscreen ? fullscreenImageFit === "original" ? "original" : "width" : display.scrollFit,
+    gap: display.gap, separateWide: display.separateWide, singleWidth: display.singleWidth,
+  }), [scrollImageSizes, imagesPerGroup, isFullscreen, fullscreenImageFit, scrollSize, imageWidth, zoom, display]);
+  const canPanScroll = layout.width > scrollSize.width;
+  const centerX = useRef(0.5);
+  useLayoutEffect(() => {
+    const c = scrollContainerRef.current;
+    if (!c) return;
+    if (!canPanScroll) centerX.current = 0.5;
+    c.scrollLeft = centerX.current * c.scrollWidth - c.clientWidth / 2;
+  }, [scrollContainerRef, layout.width, scrollSize.width, canPanScroll]);
 
   const scrollGroups = useMemo(() => layout.rows.map((row, groupIndex) => (
     <div key={row.start} data-image-group={groupIndex}
-      className="flex shrink-0" style={{ width: row.width, height: row.height }}>
+      className="flex shrink-0 items-start" style={{ width: row.width, height: row.height, gap: display.gap, flexDirection: display.direction === "rtl" ? "row-reverse" : "row" }}>
       {imageUrls.slice(row.start, row.end).map((url, column) => {
         const index = row.start + column;
         const file = files[index];
         const failed = scrollImageStates[index] === "error" || failedUrls.has(url);
-        const width = `${100 / (row.end - row.start)}%`;
+        const cell = row.cells[column];
         if (failed) return (
           <button key={index} type="button" onClick={() => onRetryImage?.(index)}
-            className="bg-gray-800 px-4 text-sm text-gray-200 hover:bg-gray-700" style={{ width }}>
+            className="bg-gray-800 px-4 text-sm text-gray-200 hover:bg-gray-700" style={cell}>
             {file.name} 加载失败，点击重试
           </button>
         );
-        if (!url) return <div key={index} className="flex items-center justify-center bg-[#111a24] text-xs text-slate-400" style={{ width }}>正在加载第 {index + 1} 页…</div>;
+        if (!url) return <div key={index} className="flex items-center justify-center bg-[#111a24] text-xs text-slate-400" style={cell}>正在加载第 {index + 1} 页…</div>;
         return <img key={index} src={url} alt={file.name} loading="lazy" decoding="async"
-          className="h-full select-none object-contain" style={{ width }}
+          className="shrink-0 select-none" style={cell}
           onError={() => markImageFailed(url)} draggable={false} />;
       })}
     </div>
-  )), [layout, imageUrls, files, scrollImageStates, failedUrls, onRetryImage, markImageFailed]);
+  )), [layout, display, imageUrls, files, scrollImageStates, failedUrls, onRetryImage, markImageFailed]);
 
   const { flushScrollPosition, cancelScrollRestoration: cancelPendingRestore } = useScrollPosition({
     containerRef: scrollContainerRef, files, layout, request: scrollRequest,
@@ -271,16 +304,20 @@ export default function ImageViewer({
           aria-label="滚动阅读区域"
           tabIndex={0}
           onWheelCapture={cancelPendingRestore}
-          onPointerDown={cancelPendingRestore}
+          {...dragHandlers(canPanScroll)}
+          onScroll={event => {
+            const c = event.currentTarget;
+            if (canPanScroll) centerX.current = (c.scrollLeft + c.clientWidth / 2) / c.scrollWidth;
+          }}
           onKeyDownCapture={(event) => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "w", "s"].includes(event.key)) cancelPendingRestore(); }}
-          className="h-full overflow-y-auto overflow-x-hidden scroll-mode-container"
+          className={`h-full overflow-auto scroll-mode-container ${canPanScroll ? "cursor-grab active:cursor-grabbing" : ""}`}
           style={{
             overflowAnchor: "none",
             pointerEvents: isLoading ? "none" : "auto",
             opacity: isLoading ? 0.5 : 1,
           }}
         >
-          <div className="flex flex-col items-center py-4 space-y-0">
+          <div className="flex min-w-full flex-col items-center py-4" style={{ width: layout.width, gap: display.gap }}>
             {scrollGroups}
           </div>
         </div>
@@ -351,20 +388,11 @@ export default function ImageViewer({
         aria-label="分页阅读区域"
         tabIndex={0}
         className={`page-image-viewport h-full w-full overflow-auto ${canPanPage ? "cursor-grab active:cursor-grabbing" : ""}`}
-        onPointerDown={(event) => {
-          const container = pageContainerRef.current;
-          if (!container || !canPanPage || event.button !== 0) return;
-          dragRef.current = { x: event.clientX, y: event.clientY, left: container.scrollLeft, top: container.scrollTop };
-          container.setPointerCapture(event.pointerId);
+        {...dragHandlers(canPanPage)}
+        onScroll={event => {
+          const c = event.currentTarget;
+          pageCenter.current = { url: imageUrl, x: (c.scrollLeft + c.clientWidth / 2) / c.scrollWidth, y: (c.scrollTop + c.clientHeight / 2) / c.scrollHeight };
         }}
-        onPointerMove={(event) => {
-          const container = pageContainerRef.current;
-          if (!container || !dragRef.current) return;
-          container.scrollLeft = dragRef.current.left - (event.clientX - dragRef.current.x);
-          container.scrollTop = dragRef.current.top - (event.clientY - dragRef.current.y);
-        }}
-        onPointerUp={() => { dragRef.current = null; }}
-        onPointerCancel={() => { dragRef.current = null; }}
       >
         <div className="flex min-h-full min-w-full items-center justify-center" style={{ width: displayWidth || undefined, height: displayHeight || undefined }}>
           <img

@@ -29,6 +29,8 @@ export default function PageImageTools({
       <button type="button" onClick={onZoomOut} disabled={zoom <= 0.5} aria-label="缩小图片" title="缩小（−）" className={`${railButton} text-lg`}>−</button>
       <div role="group" aria-label="图片显示方式" className="flex w-full flex-col items-center border-t border-white/10 pt-2">
         {([
+          ["auto", "自动", "长图适宽，其他页面完整显示"],
+          ["width", "适宽", "适应窗口宽度"],
           ["height", "高度", "铺满可用高度；较宽图片可左右拖动"],
           ["contain", "完整", "完整显示图片"],
           ["original", "原图", "按原图大小显示"],

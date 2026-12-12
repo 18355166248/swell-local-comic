@@ -1,3 +1,4 @@
+import type { ReaderDisplay } from "../hooks/useReaderDisplay";
 import { useEffect, useId, useState } from "react";
 import type { ViewMode } from "../types";
 import {
@@ -8,6 +9,8 @@ import {
 } from "./Icons";
 
 interface ToolbarProps {
+  display: ReaderDisplay;
+  onDisplayChange: (patch: Partial<ReaderDisplay>) => void;
   onBeforeLeave?: () => void;
   onClose?: () => void;
   onFolderSelect: () => void;
@@ -91,6 +94,8 @@ const summaryClass = "flex cursor-pointer list-none items-center justify-between
 const detailsClass = "group border-b border-white/[0.07]";
 
 export default function Toolbar({
+  display,
+  onDisplayChange,
   onBeforeLeave,
   onClose,
   onFolderSelect,
@@ -273,8 +278,35 @@ export default function Toolbar({
 
               {viewMode === "scroll" && (
                 <div className="space-y-3 border-t border-white/[0.07] pt-4">
-                  <NumericSetting label="图片宽度" unit="px" value={imageWidth} min={200} max={2000} step={50} onCommit={onImageWidthChange} />
+                  <label className="flex items-center justify-between text-xs text-slate-400">
+                    图片适配
+                    <select className="ui-input px-2 py-1.5 text-sm text-slate-100" value={display.scrollFit}
+                      onChange={e => onDisplayChange({ scrollFit: e.target.value as ReaderDisplay["scrollFit"] })}>
+                      <option value="auto">自动适配</option>
+                      <option value="width">适应宽度</option>
+                      <option value="original">原图大小</option>
+                      <option value="custom">自定义宽度</option>
+                    </select>
+                  </label>
+                  {display.scrollFit === "custom" && <>
+                    <NumericSetting label={imagesPerGroup > 1 ? display.singleWidth ? "单张宽度" : "整组宽度" : "图片宽度"} unit="px" value={imageWidth} min={200} max={2000} step={50} onCommit={onImageWidthChange} />
+                    {imagesPerGroup > 1 && <label className="flex items-center gap-2 text-xs">
+                      <input type="checkbox" checked={display.singleWidth} onChange={e => onDisplayChange({ singleWidth: e.target.checked })} />
+                      按单张设置宽度
+                    </label>}
+                  </>}
                   <NumericSetting label="每组图片" unit="张" value={imagesPerGroup} min={1} max={20} step={1} onCommit={onImagesPerGroupChange} />
+                  {imagesPerGroup > 1 && <>
+                    <label className="flex items-center gap-2 text-xs">
+                      <input type="checkbox" checked={display.direction === "rtl"} onChange={e => onDisplayChange({ direction: e.target.checked ? "rtl" : "ltr" })} />
+                      从右向左排列
+                    </label>
+                    <label className="flex items-center gap-2 text-xs">
+                      <input type="checkbox" checked={display.separateWide} onChange={e => onDisplayChange({ separateWide: e.target.checked })} />
+                      横图独占一行
+                    </label>
+                  </>}
+                  <NumericSetting label="图片间距" unit="px" value={display.gap} min={0} max={40} step={1} onCommit={gap => onDisplayChange({ gap })} />
                   <div>
                     <div className="mb-2 flex items-center justify-between text-xs">
                       <label htmlFor={scrollRatioId} className="text-slate-400">滚动步长</label>

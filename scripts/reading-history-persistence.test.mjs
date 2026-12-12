@@ -99,17 +99,21 @@ const { buildScrollLayout, readLocation, locateReadingPoint } = await import(
   await getModuleUrl(new URL("../src/utils/scrollLayout.ts", import.meta.url))
 );
 
+const layoutOptions = width => ({
+  width, viewport: 1200, gap: 0, zoom: 1, fit: "custom", singleWidth: false, separateWide: true,
+});
+
 test("a live page and its reading line survive history serialization, zoom and regrouping", () => {
   const files = Array.from({ length: 25 }, (_, index) => ({ name: index + ".png", path: "/test/" + index + ".png" }));
   const sizes = files.map((_, index) => ({ width: 1200, height: index === 8 ? 4200 : 1800 }));
-  const initial = buildScrollLayout(sizes, 1, 510);
+  const initial = buildScrollLayout(sizes, 1, layoutOptions(510));
   const position = initial.byIndex[8].top + 1000;
   const location = readLocation(files, initial, position, 620, 0);
   const saved = JSON.parse(JSON.stringify(buildReadingHistoryInput({ ...state, files }, location)));
   assert.equal(saved.currentIndex, 8);
   assert.equal(saved.currentFileName, "8.png");
   for (const [columns, width] of [[1, 600], [1, 720], [2, 600]]) {
-    const layout = buildScrollLayout(sizes, columns, width);
+    const layout = buildScrollLayout(sizes, columns, layoutOptions(width));
     const top = locateReadingPoint(layout, 700, { index: saved.currentIndex, anchor: saved.scrollAnchor }, files);
     const restored = readLocation(files, layout, top, 700, saved.currentIndex);
     assert.equal(restored.index, 8);
@@ -118,8 +122,30 @@ test("a live page and its reading line survive history serialization, zoom and r
 });
 
 test("old pixel offsets apply only to a matching chapter layout", () => {
-  const layout = buildScrollLayout([null, null], 1, 600);
+  const layout = buildScrollLayout([null, null], 1, layoutOptions(600));
   const legacy = { position: 960, height: layout.height - 700 };
   assert.equal(locateReadingPoint(layout, 700, { index: 1, legacy }, state.files), 960);
   assert.equal(locateReadingPoint(layout, 500, { index: 1, legacy }, state.files), layout.rows[1].top);
+});
+
+test("a spread breaks a row, preserves file order and keeps gaps outside image dimensions", () => {
+  const portrait = { width: 1200, height: 1800 };
+  const spread = { width: 2400, height: 1000 };
+  const sizes = [portrait, spread, portrait, portrait, portrait];
+  const layout = buildScrollLayout(sizes, 2, { ...layoutOptions(600), gap: 8, zoom: 3 });
+  assert.deepEqual(layout.rows.map(row => [row.start, row.end]), [[0, 1], [1, 2], [2, 4], [4, 5]]);
+  assert.equal(layout.rows[1].width, 1800);
+  assert.equal(layout.byIndex[3].cells[1].width, 888);
+  assert.equal(layout.rows[2].top - layout.rows[1].top, 758);
+  const original = buildScrollLayout(sizes, 1, { ...layoutOptions(600), fit: "original" });
+  assert.deepEqual(original.rows[1].cells[0], spread);
+});
+
+test("equal-width comic strips retain a continuous column through short slices", () => {
+  const sizes = [800, 608, 104, 800].map(height => ({ width: 720, height }));
+  const layout = buildScrollLayout(sizes, 1, { ...layoutOptions(600), fit: "auto" });
+  assert.ok(layout.rows.every(row => row.width === 720));
+  assert.equal(layout.rows[3].top, 16 + 800 + 608 + 104);
+  const grouped = buildScrollLayout(sizes, 2, layoutOptions(600));
+  assert.equal(grouped.rows.length, 2);
 });

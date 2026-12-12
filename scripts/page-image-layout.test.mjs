@@ -27,3 +27,12 @@ test("height mode follows fullscreen viewport changes and zoom", () => {
   assert.equal(getPageImageLayout(image, { width: 2200, height: 1389 }, "height", 1.5).height, Math.floor(1389 * 1.5));
   assert.deepEqual(getPageImageLayout(null, { width: 2200, height: 1389 }, "height", 1), { width: 0, height: 0 });
 });
+
+test("automatic fitting preserves both edges of spreads and opens long pages at readable width", () => {
+  const viewport = { width: 1200, height: 752 };
+  const spread = { width: 2400, height: 1000 };
+  const strip = { width: 1200, height: 4200 };
+  assert.deepEqual(getPageImageLayout(spread, viewport, "auto", 1), { width: 1200, height: 500 });
+  assert.deepEqual(getPageImageLayout(strip, viewport, "auto", 1), strip);
+  assert.deepEqual(getPageImageLayout(strip, viewport, "width", 1.5), { width: 1800, height: 6300 });
+});

@@ -1,4 +1,4 @@
-export type PageImageFit = "height" | "contain" | "original";
+export type PageImageFit = "auto" | "width" | "height" | "contain" | "original";
 
 export interface ImageDimensions {
   width: number;
@@ -15,14 +15,15 @@ export function getPageImageLayout(
     return { width: 0, height: 0 };
   }
 
-  const fitScale = fit === "height"
+  const mode = fit === "auto" ? (image.height / image.width >= 2.2 ? "width" : "contain") : fit;
+  const fitScale = mode === "width" ? viewport.width / image.width : mode === "height"
     ? viewport.height / image.height
-    : fit === "contain"
+    : mode === "contain"
       ? Math.min(viewport.width / image.width, viewport.height / image.height)
       : 1;
   const scale = fitScale * zoom;
 
-  if (fit === "height" || (fit === "contain" && viewport.height / image.height <= viewport.width / image.width)) {
+  if (mode === "height" || (mode === "contain" && viewport.height / image.height <= viewport.width / image.width)) {
     const height = Math.max(1, Math.floor(image.height * scale));
     return { width: height * image.width / image.height, height };
   }

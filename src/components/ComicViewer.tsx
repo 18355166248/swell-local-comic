@@ -11,6 +11,7 @@ import WindowControls from "./WindowControls";
 import Navigation from "./Navigation";
 import PageImageTools from "./PageImageTools";
 import PageOverview from "./PageOverview";
+import { useReaderDisplay } from "../hooks/useReaderDisplay";
 import type { PageImageFit } from "../utils/pageImageLayout";
 import type { ChapterSequenceItem, ReadingHistory } from "../types";
 import { normalizeLibraryPathId } from "../utils/libraryUtils";
@@ -29,8 +30,10 @@ export default function ComicViewer() {
   const [activeReaderEdge, setActiveReaderEdge] = useState<"left" | "right" | null>(null);
   const [isImmersive, setIsImmersive] = useState(() => localStorage.getItem("comic_reader_immersive") !== "false");
   const [settingsOpen, setSettingsOpen] = useState(() => !isImmersive && localStorage.getItem("comic_reader_settings_open") === "true");
-  const [pageImageFit, setPageImageFit] = useState<PageImageFit>("height");
-  const [scrollFullscreenFit, setScrollFullscreenFit] = useState<PageImageFit>("contain");
+  const { display, updateDisplay } = useReaderDisplay(state.folderPath, state.imageWidth !== 600);
+  const pageImageFit = display.pageFit;
+  const setPageImageFit = (pageFit: PageImageFit) => updateDisplay({ pageFit });
+  const [scrollFullscreenFit, setScrollFullscreenFit] = useState<PageImageFit>("width");
   const hasProcessedOpenFolder = useRef(false);
   const hasProcessedContinueReading = useRef(false);
   const imageViewerRef = useRef<ImageViewerHandle>(null);
@@ -323,6 +326,8 @@ export default function ComicViewer() {
       {!isFullscreen && settingsOpen && (
         <div id="reader-settings" className="reader-settings">
           <Toolbar
+            display={display}
+            onDisplayChange={updateDisplay}
             onBeforeLeave={persistCurrentReading}
             onClose={toggleSettings}
             onFolderSelect={handleFolderSelect}
@@ -394,6 +399,8 @@ export default function ComicViewer() {
             )}
 
             <ImageViewer
+              display={display}
+              anchor={state.scrollAnchor}
               readerRef={imageViewerRef}
               scrollContainerRef={scrollContainerRef}
               imageUrl={state.imageUrl}
