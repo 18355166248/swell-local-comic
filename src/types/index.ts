@@ -1,3 +1,4 @@
+import type { ReadingAnchor, ScrollRequest } from "../utils/readerPosition";
 import type { ReaderImageSize, ReaderImageState } from "../utils/readerImageResources";
 
 export interface ComicFile {
@@ -23,6 +24,7 @@ export interface ComicViewerState {
   isRestoringScrollPosition: boolean;
   folderName: string;
   folderPath: string;
+  scrollAnchor?: ReadingAnchor;
   scrollPosition?: number;
   scrollHeight?: number;
   scrollRatio: number;
@@ -30,8 +32,7 @@ export interface ComicViewerState {
   isImageLoading?: boolean;
   loadingProgress?: number; // 加载进度 0-100
   error?: string | null;
-  scrollTargetIndex?: number | null;
-  scrollJumpRequest?: number;
+  scrollRequest: ScrollRequest | null;
 }
 
 export interface ReadingHistory {
@@ -47,6 +48,7 @@ export interface ReadingHistory {
   viewMode?: ViewMode;
   imageWidth?: number;
   imagesPerGroup?: number;
+  scrollAnchor?: ReadingAnchor;
   scrollPosition?: number;
   scrollHeight?: number; // 可滚动距离，用于计算阅读进度
   scrollRatio?: number;
@@ -65,6 +67,7 @@ export interface ReadingHistoryInput {
   viewMode?: ViewMode;
   imageWidth?: number;
   imagesPerGroup?: number;
+  scrollAnchor?: ReadingAnchor;
   scrollPosition?: number;
   scrollHeight?: number;
   scrollRatio?: number;

@@ -113,6 +113,9 @@ export default function ComicViewer() {
   }, [actions, persistCurrentReading]);
   const nextPage = useCallback(() => { persistCurrentReading(); actions.nextPage(); }, [actions, persistCurrentReading]);
   const prevPage = useCallback(() => { persistCurrentReading(); actions.prevPage(); }, [actions, persistCurrentReading]);
+  const toggleViewMode = useCallback(() => {
+    void actions.toggleViewMode(imageViewerRef.current?.flushScrollPosition() ?? null);
+  }, [actions]);
   const { scrollRatio } = state;
   const goToFirst = useCallback(() => {
     if (state.files.length > 0) goToPage(0);
@@ -150,7 +153,7 @@ export default function ComicViewer() {
     onZoomOut: actions.zoomOut,
     onResetZoom: actions.resetZoom,
     onToggleFullscreen: toggleFullscreen,
-    onToggleViewMode: actions.toggleViewMode,
+    onToggleViewMode: toggleViewMode,
     onGoToFirst: goToFirst,
     onGoToLast: goToLast,
     onScrollUp: () => scrollByPage(-1),
@@ -343,7 +346,7 @@ export default function ComicViewer() {
             onZoomOut={actions.zoomOut}
             onResetZoom={actions.resetZoom}
             viewMode={state.viewMode}
-            onToggleViewMode={actions.toggleViewMode}
+            onToggleViewMode={toggleViewMode}
             imageWidth={state.imageWidth}
             onImageWidthChange={actions.setImageWidth}
             scrollRatio={state.scrollRatio}
@@ -404,24 +407,12 @@ export default function ComicViewer() {
               scrollImageStates={state.scrollImageStates}
               scrollImageSizes={state.scrollImageSizes}
               isLayoutReady={state.isScrollLayoutReady}
-              isRestoringScrollPosition={state.isRestoringScrollPosition}
               onRestorationEnd={actions.finishScrollRestoration}
               files={state.files}
-              scrollPosition={
-                state.viewMode === "scroll" ? state.scrollPosition : undefined
-              }
-              onScrollPositionChange={
-                state.viewMode === "scroll"
-                  ? actions.onScrollPositionChange
-                  : undefined
-              }
+              scrollRequest={state.scrollRequest}
+              onScrollPositionChange={actions.onScrollPositionChange}
               onLoadNextFolder={
                 state.viewMode === "scroll" ? loadNextFolder : undefined
-              }
-              onCurrentImageChange={
-                state.viewMode === "scroll"
-                  ? actions.onCurrentImageChange
-                  : undefined
               }
               onRetryImage={actions.retryImage}
               isLoading={state.isLoading}
@@ -439,8 +430,6 @@ export default function ComicViewer() {
                   ? state.scrollPosition / (state.scrollHeight ?? 1)
                   : undefined
               }
-              scrollTargetIndex={state.scrollTargetIndex}
-              scrollJumpRequest={state.scrollJumpRequest}
               pageImageFit={pageImageFit}
               fullscreenImageFit={state.viewMode === "page" ? pageImageFit : scrollFullscreenFit}
               onFullscreenImageFitChange={state.viewMode === "page" ? setPageImageFit : setScrollFullscreenFit}

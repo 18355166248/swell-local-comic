@@ -8,7 +8,7 @@ import type { ScrollPositionSnapshot } from "../utils/readerPosition";
 export type ReadingHistoryState = Pick<ComicViewerState,
   "folderName" | "folderPath" | "files" | "currentIndex" | "zoom" |
   "viewMode" | "imageWidth" | "imagesPerGroup" | "scrollRatio" | "scrollPosition" |
-  "scrollHeight" | "isLoading" | "isRestoringScrollPosition"
+  "scrollAnchor" | "scrollHeight" | "isLoading" | "isRestoringScrollPosition"
 >;
 
 /** Build from the current reader, optionally including a scroll event before React commits it. */
@@ -20,13 +20,16 @@ export function buildReadingHistoryInput(
   // Placeholder layout is not the restored reading position. An early exit must
   // preserve the saved location until restoration completes or the user cancels it.
   const scrollSnapshot = state.isRestoringScrollPosition ? undefined : snapshot;
+  const index = state.viewMode === "scroll" ? scrollSnapshot?.index ?? state.currentIndex : state.currentIndex;
+  const anchor = scrollSnapshot?.anchor ?? state.scrollAnchor;
   return {
     folderName: state.folderName,
     folderPath: state.folderPath,
     files: state.files,
-    currentIndex: state.currentIndex,
+    currentIndex: index,
     totalFiles: state.files.length,
-    currentFileName: state.files[state.currentIndex]?.name,
+    currentFileName: state.files[index]?.name,
+    scrollAnchor: anchor?.fileName === state.files[index]?.name ? anchor : undefined,
     zoom: state.zoom,
     viewMode: state.viewMode,
     imageWidth: state.imageWidth,
@@ -48,6 +51,7 @@ export function useReadingHistoryPersistence({
   imagesPerGroup,
   scrollRatio,
   scrollPosition,
+  scrollAnchor,
   scrollHeight,
   isLoading,
   isRestoringScrollPosition,
@@ -55,10 +59,10 @@ export function useReadingHistoryPersistence({
   const historyWriter = useMemo(() => createBufferedWriter(saveHistory), []);
   const historyState = useMemo<ReadingHistoryState>(() => ({
     folderName, folderPath, files, currentIndex, zoom, viewMode,
-    imageWidth, imagesPerGroup, scrollRatio, scrollPosition, scrollHeight, isLoading, isRestoringScrollPosition,
+    imageWidth, imagesPerGroup, scrollRatio, scrollPosition, scrollAnchor, scrollHeight, isLoading, isRestoringScrollPosition,
   }), [
     folderName, folderPath, files, currentIndex, zoom, viewMode,
-    imageWidth, imagesPerGroup, scrollRatio, scrollPosition, scrollHeight, isLoading, isRestoringScrollPosition,
+    imageWidth, imagesPerGroup, scrollRatio, scrollPosition, scrollAnchor, scrollHeight, isLoading, isRestoringScrollPosition,
   ]);
 
   useEffect(() => {

@@ -11,7 +11,22 @@ export interface ReadingViewport {
   scrollHeight: number;
 }
 
+export interface ReadingAnchor {
+  fileName: string;
+  fraction: number;
+  viewport: number;
+  edge?: "start" | "end";
+}
+
+export interface ScrollRequest {
+  index: number;
+  anchor?: ReadingAnchor;
+  legacy?: ScrollPositionSnapshot;
+}
+
 export interface ScrollPositionSnapshot {
+  index?: number;
+  anchor?: ReadingAnchor;
   position: number;
   height: number;
 }

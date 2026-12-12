@@ -1,3 +1,4 @@
+import type { ReadingAnchor, ScrollPositionSnapshot, ScrollRequest } from "../utils/readerPosition";
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type {
   ChapterSequenceItem,
@@ -53,8 +54,8 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
   const [scrollHeight, setScrollHeight] = useState<number | undefined>(0);
   const [isRestoringScrollPosition, setIsRestoringScrollPosition] = useState(false);
   const isRestoringScrollPositionRef = useRef(false);
-  const [scrollTargetIndex, setScrollTargetIndex] = useState<number | null>(null);
-  const [scrollJumpRequest, setScrollJumpRequest] = useState(0);
+  const [scrollAnchor, setScrollAnchor] = useState<ReadingAnchor>();
+  const [scrollRequest, setScrollRequest] = useState<ScrollRequest | null>(null);
   const [isImageLoading, setIsImageLoading] = useState(false);
   const scrollLoadRequestRef = useRef(0);
   const [scrollRatio, setScrollRatio] = useState<number>(DEFAULT_SCROLL_RATIO);
@@ -80,7 +81,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
   const [error, setError] = useState<string | null>(null);
   const { persistHistory, flushHistory } = useReadingHistoryPersistence({
     folderName, folderPath, files, currentIndex, zoom, viewMode,
-    imageWidth, imagesPerGroup, scrollRatio, scrollPosition, scrollHeight, isLoading, isRestoringScrollPosition,
+    imageWidth, imagesPerGroup, scrollRatio, scrollPosition, scrollHeight, scrollAnchor, isLoading, isRestoringScrollPosition,
   }, isRestoringScrollPositionRef);
 
   const finishScrollRestoration = useCallback(() => {
@@ -275,11 +276,14 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
       setScrollRatio(restoreData?.scrollRatio ?? DEFAULT_SCROLL_RATIO);
       setScrollPosition(targetMode === "scroll" && restoreData ? restoreData.scrollPosition : 0);
       setScrollHeight(targetMode === "scroll" && restoreData ? restoreData.scrollHeight : 0);
-      const scrollRestoreTarget = targetMode === "scroll" && restoreData && restoreData.scrollPosition === undefined ? correctIndex : null;
-      const restoringScrollPosition = targetMode === "scroll" && ((restoreData?.scrollPosition ?? 0) > 0 || (scrollRestoreTarget !== null && correctIndex > 0));
-      isRestoringScrollPositionRef.current = restoringScrollPosition;
-      setIsRestoringScrollPosition(restoringScrollPosition);
-      setScrollTargetIndex(scrollRestoreTarget);
+      const anchor = restoreData?.scrollAnchor?.fileName === fileList[correctIndex].name ? restoreData.scrollAnchor : undefined;
+      const legacy = !anchor && restoreData?.scrollPosition && restoreData.scrollHeight
+        ? { position: restoreData.scrollPosition, height: restoreData.scrollHeight } : undefined;
+      const restoring = targetMode === "scroll" && !!restoreData;
+      isRestoringScrollPositionRef.current = restoring;
+      setIsRestoringScrollPosition(restoring);
+      setScrollAnchor(anchor);
+      setScrollRequest(restoring ? { index: correctIndex, anchor, legacy } : null);
       setImageUrl(firstUrl);
       isLoadingNextFolderRef.current = false;
       isLoadingPrevFolderRef.current = false;
@@ -441,7 +445,8 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
         setScrollPosition(0);
         setScrollHeight(0);
         finishScrollRestoration();
-        setScrollTargetIndex(null);
+        setScrollRequest(null);
+        setScrollAnchor(undefined);
         setFolderName(nextFolder.name);
         setFolderPath(nextFolder.path);
         sessionStorage.setItem("currentFolderPath", nextFolder.path);
@@ -578,7 +583,8 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
         setScrollPosition(0);
         setScrollHeight(0);
         finishScrollRestoration();
-        setScrollTargetIndex(null);
+        setScrollRequest(null);
+        setScrollAnchor(undefined);
         setFolderName(prevFolder.name);
         setFolderPath(prevFolder.path);
         sessionStorage.setItem("currentFolderPath", prevFolder.path);
@@ -667,11 +673,14 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
   }, []);
 
   // 切换视图模式
-  const toggleViewMode = useCallback(async () => {
+  const toggleViewMode = useCallback(async (snapshot: ScrollPositionSnapshot | null) => {
     if (isLoadingRef.current || isLoadingNextFolderRef.current || isLoadingPrevFolderRef.current) return;
     finishScrollRestoration();
     const newMode: ViewMode = activeViewModeRef.current === "page" ? "scroll" : "page";
-    const currentFile = files[currentIndex];
+    const index = snapshot?.index ?? currentIndex;
+    const currentFile = files[index];
+    setCurrentIndex(index);
+    if (snapshot) setScrollAnchor(snapshot.anchor);
     const preservePath = currentFile && imageResources.get(currentFile.path) ? currentFile.path : null;
     pageRequestRef.current++;
     scrollLoadRequestRef.current++;
@@ -684,28 +693,28 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
     if (newMode === "page") {
       const currentUrl = currentFile ? imageResources.get(currentFile.path)?.url ?? "" : "";
       setImageUrl(currentUrl);
-      setScrollTargetIndex(null);
+      setScrollRequest(null);
       setIsLoading(false);
       if (currentFile) {
         const generation = imageResources.generation;
         await loadImage(currentFile);
-        preloadAdjacent(currentIndex, generation);
+        preloadAdjacent(index, generation);
       }
       return;
     }
 
     if (newMode === "scroll" && files.length > 0) {
       const requestId = folderRequestRef.current;
-      setScrollTargetIndex(currentIndex);
+      setScrollRequest({ index, anchor: scrollAnchor });
       setScrollPosition(0);
       setScrollHeight(0);
       setImageUrl("");
       isLoadingRef.current = true;
       setIsLoading(true);
       setLoadingProgress(0);
-      await loadScrollImages(files, currentIndex, requestId);
+      await loadScrollImages(files, index, requestId);
     }
-  }, [files, currentIndex, loadImage, imageResources, clearScrollImages, loadScrollImages, preloadAdjacent, finishScrollRestoration]);
+  }, [files, currentIndex, scrollAnchor, loadImage, imageResources, clearScrollImages, loadScrollImages, preloadAdjacent, finishScrollRestoration]);
 
   // 设置图片宽度
   const setImageWidthValue = useCallback((width: number) => {
@@ -742,8 +751,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
         if (viewMode === "scroll") {
           setScrollPosition(0);
           setScrollHeight(0);
-          setScrollTargetIndex(index);
-          setScrollJumpRequest((request) => request + 1);
+          setScrollRequest({ index });
         } else {
           const generation = imageResources.generation;
           void loadImage(files[index]).then(() => preloadAdjacent(index, generation));
@@ -753,24 +761,13 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
     [files, viewMode, loadImage, preloadAdjacent, imageResources, finishScrollRestoration],
   );
 
-  const onScrollPositionChange = useCallback(
-    (position: number, height: number) => {
-      if (isRestoringScrollPositionRef.current) return;
-      setScrollPosition(position);
-      setScrollHeight(height);
-    },
-    [],
-  );
-
-  const onCurrentImageChange = useCallback(
-    (index: number) => {
-      if (isRestoringScrollPositionRef.current) return;
-      if (viewMode === "scroll") {
-        setCurrentIndex(index);
-      }
-    },
-    [viewMode],
-  );
+  const onScrollPositionChange = useCallback((snapshot: ScrollPositionSnapshot) => {
+    if (isRestoringScrollPositionRef.current) return;
+    if (snapshot.index !== undefined) setCurrentIndex(snapshot.index);
+    setScrollAnchor(snapshot.anchor);
+    setScrollPosition(snapshot.position);
+    setScrollHeight(snapshot.height);
+  }, []);
 
   const retryImage = useCallback(async (index: number) => {
     const file = files[index];
@@ -818,7 +815,6 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
     setScrollRatio: setScrollRatioWrapped,
     goToPage,
     onScrollPositionChange,
-    onCurrentImageChange,
     retryImage,
     finishScrollRestoration,
     persistHistory,
@@ -827,7 +823,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
   }), [
     handleFolderSelect, nextPage, prevPage, zoomIn, zoomOut, resetZoom,
     handleWheel, toggleViewMode, setImageWidthValue, setImagesPerGroupValue, setScrollRatioWrapped,
-    goToPage, onScrollPositionChange, onCurrentImageChange, retryImage, finishScrollRestoration, loadNextFolderAction, persistHistory, flushHistory,
+    goToPage, onScrollPositionChange, retryImage, finishScrollRestoration, loadNextFolderAction, persistHistory, flushHistory,
   ]);
 
   const state = useMemo<ComicViewerState>(() => ({
@@ -848,8 +844,8 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
     folderPath,
     scrollPosition,
     scrollHeight,
-    scrollTargetIndex,
-    scrollJumpRequest,
+    scrollRequest,
+    scrollAnchor,
     scrollRatio,
     isLoading,
     isImageLoading,
@@ -858,7 +854,7 @@ export const useComicViewer = (scrollContainerRef: React.RefObject<HTMLDivElemen
   }), [
     files, currentIndex, zoom, imageUrl, viewMode, imageWidth, imagesPerGroup, imageUrls,
     scrollImageStates, scrollImageSizes, isBackgroundLoading, isScrollLayoutReady, isRestoringScrollPosition,
-    folderName, folderPath, scrollPosition, scrollHeight, scrollTargetIndex, scrollJumpRequest, scrollRatio,
+    folderName, folderPath, scrollPosition, scrollHeight, scrollRequest, scrollAnchor, scrollRatio,
     isLoading, isImageLoading, loadingProgress, error,
   ]);
 

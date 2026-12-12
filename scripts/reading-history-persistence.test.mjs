@@ -94,3 +94,32 @@ test("a pending page-anchor restore does not replace an absent pixel position wi
   assert.equal(history.scrollPosition, undefined);
   assert.equal(history.scrollHeight, undefined);
 });
+
+const { buildScrollLayout, readLocation, locateReadingPoint } = await import(
+  await getModuleUrl(new URL("../src/utils/scrollLayout.ts", import.meta.url))
+);
+
+test("a live page and its reading line survive history serialization, zoom and regrouping", () => {
+  const files = Array.from({ length: 25 }, (_, index) => ({ name: index + ".png", path: "/test/" + index + ".png" }));
+  const sizes = files.map((_, index) => ({ width: 1200, height: index === 8 ? 4200 : 1800 }));
+  const initial = buildScrollLayout(sizes, 1, 510);
+  const position = initial.byIndex[8].top + 1000;
+  const location = readLocation(files, initial, position, 620, 0);
+  const saved = JSON.parse(JSON.stringify(buildReadingHistoryInput({ ...state, files }, location)));
+  assert.equal(saved.currentIndex, 8);
+  assert.equal(saved.currentFileName, "8.png");
+  for (const [columns, width] of [[1, 600], [1, 720], [2, 600]]) {
+    const layout = buildScrollLayout(sizes, columns, width);
+    const top = locateReadingPoint(layout, 700, { index: saved.currentIndex, anchor: saved.scrollAnchor }, files);
+    const restored = readLocation(files, layout, top, 700, saved.currentIndex);
+    assert.equal(restored.index, 8);
+    assert.ok(Math.abs(restored.anchor.fraction - location.anchor.fraction) < 0.001);
+  }
+});
+
+test("old pixel offsets apply only to a matching chapter layout", () => {
+  const layout = buildScrollLayout([null, null], 1, 600);
+  const legacy = { position: 960, height: layout.height - 700 };
+  assert.equal(locateReadingPoint(layout, 700, { index: 1, legacy }, state.files), 960);
+  assert.equal(locateReadingPoint(layout, 500, { index: 1, legacy }, state.files), layout.rows[1].top);
+});

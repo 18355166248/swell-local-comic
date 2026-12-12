@@ -2,13 +2,12 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import type { Ref } from "react";
 import { DEFAULT_SCROLL_RATIO } from "../utils/fileUtils";
 import type { ViewMode } from "../types";
-import { useImageGroups } from "../hooks/useImageGroups";
+import { buildScrollLayout } from "../utils/scrollLayout";
 import { ChevronDownIcon, ChevronUpIcon, FullscreenIcon, NextChapterIcon } from "./Icons";
 import { FullscreenOverlay } from "./FullscreenOverlay";
 import { useScrollKeyboard } from "../hooks/useScrollKeyboard";
 import { useScrollPosition } from "../hooks/useScrollPosition";
-import { useCurrentImageDetection } from "../hooks/useCurrentImageDetection";
-import type { ScrollPositionSnapshot } from "../utils/readerPosition";
+import type { ScrollPositionSnapshot, ScrollRequest } from "../utils/readerPosition";
 import type { ReaderImageSize, ReaderImageState } from "../utils/readerImageResources";
 import { getPageImageLayout } from "../utils/pageImageLayout";
 import type { PageImageFit } from "../utils/pageImageLayout";
@@ -34,14 +33,12 @@ interface ImageViewerProps {
   scrollImageStates?: ReaderImageState[];
   scrollImageSizes?: (ReaderImageSize | null)[];
   isLayoutReady?: boolean;
-  isRestoringScrollPosition?: boolean;
-  onRestorationEnd?: () => void;
+  onRestorationEnd: () => void;
   files: Array<{ name: string; path: string }>;
   scrollRatio?: number; // 滚动距离比例，默认0.35（约30%视口）
-  scrollPosition?: number; // 初始滚动位置
-  onScrollPositionChange?: (position: number, height: number) => void; // 滚动位置变化回调，包含位置和总高度
+  scrollRequest: ScrollRequest | null;
+  onScrollPositionChange: (snapshot: ScrollPositionSnapshot) => void;
   onLoadNextFolder?: () => void; // 滚动到末尾后可通过按钮或快捷键打开下一文件夹
-  onCurrentImageChange?: (index: number) => void; // 当前可见图片索引变化回调
   onRetryImage?: (index: number) => void;
   isLoading?: boolean; // 是否正在加载
   isImageLoading?: boolean;
@@ -52,8 +49,6 @@ interface ImageViewerProps {
   currentIndex?: number;
   totalFiles?: number;
   scrollPositionRatio?: number; // 滚动模式下的滚动进度 0-1
-  scrollTargetIndex?: number | null;
-  scrollJumpRequest?: number;
   pageImageFit?: PageImageFit;
   fullscreenImageFit?: PageImageFit;
   onFullscreenImageFitChange?: (mode: PageImageFit) => void;
@@ -72,14 +67,12 @@ export default function ImageViewer({
   scrollImageStates = [],
   scrollImageSizes = [],
   isLayoutReady = true,
-  isRestoringScrollPosition = false,
   onRestorationEnd,
   files,
   scrollRatio = DEFAULT_SCROLL_RATIO,
-  scrollPosition,
+  scrollRequest,
   onScrollPositionChange,
   onLoadNextFolder,
-  onCurrentImageChange,
   onRetryImage,
   isLoading = false,
   isImageLoading = false,
@@ -90,8 +83,6 @@ export default function ImageViewer({
   currentIndex = 0,
   totalFiles = 0,
   scrollPositionRatio,
-  scrollTargetIndex = null,
-  scrollJumpRequest = 0,
   pageImageFit = "height",
   fullscreenImageFit = "height",
   onFullscreenImageFitChange,
@@ -158,96 +149,54 @@ export default function ImageViewer({
     return () => observer.disconnect();
   }, [viewMode, imageUrl]);
 
-  // 使用自定义 hooks
-  const imageGroups = useImageGroups(
-    imageUrls,
-    files,
-    imagesPerGroup,
-    viewMode
-  );
+  const [scrollSize, setScrollSize] = useState({ width: 0, height: 0 });
+  const hasRows = imageUrls.length > 0;
+  useLayoutEffect(() => {
+    const node = scrollContainerRef.current;
+    if (!node || !hasRows) return;
+    const measure = () => {
+      const width = node.clientWidth;
+      const height = node.clientHeight;
+      setScrollSize(old => old.width === width && old.height === height ? old : { width, height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [scrollContainerRef, hasRows]);
 
-  // Progress and current-page updates should not rebuild thousands of elements.
-  const scrollGroups = useMemo(() => imageGroups.map((group, groupIndex) => (
-    <div
-      key={groupIndex}
-      data-image-group={groupIndex}
-      className="flex w-full"
-      style={{
-        width: isFullscreen && fullscreenImageFit !== "original"
-          ? "100%"
-          : `${imageWidth * zoom}px`,
-        maxWidth: "100%",
-      }}
-    >
-      {group.urls.map((url, imgIndex) => {
-        const fileIndex = groupIndex * imagesPerGroup + imgIndex;
-        const size = scrollImageSizes[fileIndex];
-        const failed = scrollImageStates[fileIndex] === "error" || failedUrls.has(url);
-        if (!url && !failed) return <div key={imgIndex} role="status" className="flex items-center justify-center bg-[#111a24] text-xs text-slate-500" style={{ width: `${100 / group.urls.length}%`, aspectRatio: size ? `${size.width} / ${size.height}` : "2 / 3" }}>正在加载第 {fileIndex + 1} 页…</div>;
-        if (failed) {
-          return (
-            <button
-              key={imgIndex}
-              type="button"
-              onClick={() => onRetryImage?.(fileIndex)}
-              className="flex min-h-[50vh] items-center justify-center bg-gray-800 px-4 text-sm text-gray-200 hover:bg-gray-700"
-              style={{ width: `${100 / group.urls.length}%`, aspectRatio: size ? `${size.width} / ${size.height}` : "2 / 3" }}
-            >
-              {group.files[imgIndex]?.name || `第 ${fileIndex + 1} 页`} 加载失败，点击重试
-            </button>
-          );
-        }
-        return (
-          <img
-            key={imgIndex}
-            src={url}
-            alt={group.files[imgIndex]?.name || `图片 ${fileIndex + 1}`}
-            className="select-none"
-            loading="lazy"
-            decoding="async"
-            width={size?.width}
-            height={size?.height}
-            onError={() => markImageFailed(url)}
-            style={{
-              width: `${100 / group.urls.length}%`,
-              height: "auto",
-              objectFit: "contain",
-            }}
-            draggable={false}
-          />
+  const layout = useMemo(() => buildScrollLayout(
+    scrollImageSizes, imagesPerGroup,
+    isFullscreen && fullscreenImageFit !== "original" ? scrollSize.width : Math.min(scrollSize.width, imageWidth * zoom),
+  ), [scrollImageSizes, imagesPerGroup, isFullscreen, fullscreenImageFit, scrollSize, imageWidth, zoom]);
+
+  const scrollGroups = useMemo(() => layout.rows.map((row, groupIndex) => (
+    <div key={row.start} data-image-group={groupIndex}
+      className="flex shrink-0" style={{ width: row.width, height: row.height }}>
+      {imageUrls.slice(row.start, row.end).map((url, column) => {
+        const index = row.start + column;
+        const file = files[index];
+        const failed = scrollImageStates[index] === "error" || failedUrls.has(url);
+        const width = `${100 / (row.end - row.start)}%`;
+        if (failed) return (
+          <button key={index} type="button" onClick={() => onRetryImage?.(index)}
+            className="bg-gray-800 px-4 text-sm text-gray-200 hover:bg-gray-700" style={{ width }}>
+            {file.name} 加载失败，点击重试
+          </button>
         );
+        if (!url) return <div key={index} className="flex items-center justify-center bg-[#111a24] text-xs text-slate-400" style={{ width }}>正在加载第 {index + 1} 页…</div>;
+        return <img key={index} src={url} alt={file.name} loading="lazy" decoding="async"
+          className="h-full select-none object-contain" style={{ width }}
+          onError={() => markImageFailed(url)} draggable={false} />;
       })}
     </div>
-  )), [
-    imageGroups, isFullscreen, fullscreenImageFit, imageWidth, zoom, imagesPerGroup,
-    scrollImageSizes, scrollImageStates, failedUrls, onRetryImage, markImageFailed,
-  ]);
+  )), [layout, imageUrls, files, scrollImageStates, failedUrls, onRetryImage, markImageFailed]);
 
-  const { flushScrollPosition, cancelScrollRestoration } = useScrollPosition({
-    viewMode,
-    restoreKey: files[0]?.path ?? "",
-    scrollPosition: scrollTargetIndex === null ? scrollPosition : undefined,
-    onScrollPositionChange,
-    imageUrls,
-    isLoading,
-    isLayoutReady,
-    onRestorationEnd,
-    scrollContainerRef,
+  const { flushScrollPosition, cancelScrollRestoration: cancelPendingRestore } = useScrollPosition({
+    containerRef: scrollContainerRef, files, layout, request: scrollRequest,
+    enabled: viewMode === "scroll" && !isLoading && scrollSize.width > 0,
+    ready: isLayoutReady, onChange: onScrollPositionChange, onRestored: onRestorationEnd,
   });
-
-  useCurrentImageDetection({
-    viewMode,
-    imageUrls,
-    imagesPerGroup,
-    onCurrentImageChange,
-    scrollContainerRef,
-  });
-
-  const lastJumpRef = useRef<string | null>(null);
-  const cancelPendingRestore = useCallback(() => {
-    if (scrollTargetIndex !== null) lastJumpRef.current = `${files[0]?.path}:${scrollTargetIndex}:${imagesPerGroup}:${scrollJumpRequest}:done`;
-    cancelScrollRestoration();
-  }, [cancelScrollRestoration, files, imagesPerGroup, scrollJumpRequest, scrollTargetIndex]);
   const { handleScrollUp, handleScrollDown } = useScrollKeyboard({
     viewMode, scrollRatio, scrollContainerRef,
     onLoadNextFolderAtBottom: onLoadNextFolder,
@@ -255,33 +204,6 @@ export default function ImageViewer({
     onEngageReader: focusSurface,
   });
   useImperativeHandle(readerRef, () => ({ flushScrollPosition, cancelRestoration: cancelPendingRestore, focusSurface }), [flushScrollPosition, cancelPendingRestore, focusSurface]);
-  useEffect(() => {
-    if (viewMode !== "scroll" || isLoading) {
-      lastJumpRef.current = null;
-      return;
-    }
-    const targetIndex = scrollTargetIndex ?? (!isLayoutReady && isRestoringScrollPosition ? currentIndex : null);
-    if (targetIndex === null || imageUrls.length !== files.length) return;
-    if (!isLayoutReady && !imageUrls[targetIndex] && scrollImageStates[targetIndex] !== "error") return;
-    const key = `${files[0]?.path}:${targetIndex}:${imagesPerGroup}:${scrollJumpRequest}`;
-    const phase = isLayoutReady ? "done" : "preview";
-    if (lastJumpRef.current === `${key}:done` || lastJumpRef.current === `${key}:${phase}`) return;
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    const groupIndex = Math.floor(targetIndex / imagesPerGroup);
-    const jump = () => {
-      const group = container.querySelector<HTMLElement>(`[data-image-group="${groupIndex}"]`);
-      if (!group) return;
-      container.scrollTop += group.getBoundingClientRect().top - container.getBoundingClientRect().top;
-      lastJumpRef.current = `${key}:${phase}`;
-      if (isLayoutReady) onRestorationEnd?.();
-    };
-    const frame = requestAnimationFrame(jump);
-    return () => {
-      cancelAnimationFrame(frame);
-    };
-  }, [viewMode, scrollTargetIndex, scrollJumpRequest, isLoading, isLayoutReady, imageUrls, scrollImageStates, isRestoringScrollPosition, currentIndex, files, imagesPerGroup, scrollContainerRef, onRestorationEnd]);
-
   // 向下滚动：若已在底部则加载下一文件夹，否则执行滚动（需用户主动点击/S键触发）
   const handleScrollDownClick = useCallback(() => {
     const container = scrollContainerRef.current;
@@ -353,6 +275,7 @@ export default function ImageViewer({
           onKeyDownCapture={(event) => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "w", "s"].includes(event.key)) cancelPendingRestore(); }}
           className="h-full overflow-y-auto overflow-x-hidden scroll-mode-container"
           style={{
+            overflowAnchor: "none",
             pointerEvents: isLoading ? "none" : "auto",
             opacity: isLoading ? 0.5 : 1,
           }}
